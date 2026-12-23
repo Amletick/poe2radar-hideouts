@@ -25,7 +25,7 @@ public sealed class RadarSettings
     public int LandmarkClusterGap { get; set; } = 2;
 
     // ── Radar display toggles. ──
-    public bool ShowMonsters { get; set; } = true;
+    public bool ShowMonsters { get; set; } = false;
     public bool ShowDistantEntities { get; set; }
     public bool RememberAbyssMarkers { get; set; }
     public bool ShowRoomLandmarks { get; set; }
@@ -48,11 +48,11 @@ public sealed class RadarSettings
     }
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
-    public bool SekhemasAdvisorEnabled { get; set; } = true;
+    public bool SekhemasAdvisorEnabled { get; set; }
     public string SekhemasProfile { get; set; } = "Balanced";
-    public bool ShowTerrain { get; set; } = true;
+    public bool ShowTerrain { get; set; } = false;
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
-    public bool ShowPlayerBlip { get; set; } = true;
+    public bool ShowPlayerBlip { get; set; } = false;
 
     // ── Overlay render/present rate (Hz). The overlay redraws + UpdateLayeredWindow-blits at this
     //    rate; lower = less CPU/GPU tax on the game (the blit cost is proportional to resolution).
@@ -73,14 +73,14 @@ public sealed class RadarSettings
     // Dir-qualified so it matches the real marker ("Expedition2/Expedition2Encounter") and not the
     // transient ".../Objects/Expedition2EncounterCrack" effects. (Plain "ExpeditionEncounter" matched
     // nothing — the live path is "Expedition2Encounter" with a digit.)
-    public List<string> AutoNavPatterns { get; set; } = new() { "Expedition2/Expedition2Encounter" };
+    public List<string> AutoNavPatterns { get; set; } = new();
 
     // ── Monster HP bars (world-space nameplates) by rarity.
     //    Defaults preserve prior behavior: Magic/Rare/Unique shown, Normal hidden. ──
     public bool HpBarNormal { get; set; } = false;
-    public bool HpBarMagic { get; set; } = true;
-    public bool HpBarRare { get; set; } = true;
-    public bool HpBarUnique { get; set; } = true;
+    public bool HpBarMagic { get; set; } = false;
+    public bool HpBarRare { get; set; } = false;
+    public bool HpBarUnique { get; set; } = false;
 
     // ── Projection calibration (PageUp/Down = scale, arrows = offset, Home = reset). ──
     public float ScaleMul { get; set; } = 1.0f;
@@ -99,27 +99,31 @@ public sealed class RadarSettings
     // Atlas highlight rules: only nodes whose content tags include one of these are drawn in-game (the
     // point is to surface content the game hides by default). Set live from the dashboard Atlas tab.
     // Matched case-insensitively against each node's resolved content tags (e.g. "Breach", "Powerful Map Boss").
-    public List<string> AtlasHighlightTags { get; set; } = new();
+    public List<string> AtlasHighlightTags { get; set; } = new() { "Player Hideout", "Atlas Hideout" };
     // Tags with the off-screen ARROW enabled: when a matching map is outside render distance, an edge
     // arrow points toward it (for hunting high-value maps you can't zoom out to). Independent of tracking.
-    public List<string> AtlasArrowTags { get; set; } = new();
+    public List<string> AtlasArrowTags { get; set; } = new() { "Player Hideout", "Atlas Hideout" };
     // Tags with NAV-TO enabled: a shortest-hop route line is drawn from the accessible frontier to each
     // matching map. Independent of Highlight (ring) and Arrow — you can route to a map without ringing it,
     // or ring without routing. This is the set the auto-router targets.
-    public List<string> AtlasNavTags { get; set; } = new();
+    public List<string> AtlasNavTags { get; set; } = new() { "Player Hideout", "Atlas Hideout" };
     // Per-rule ring colour (tag → "#RRGGBB"), so each highlighted map draws in its filter's category
     // colour in-game (Citadel gold, Boss red, …). Set from the dashboard alongside AtlasHighlightTags.
-    public Dictionary<string, string> AtlasHighlightColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> AtlasHighlightColors { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Player Hideout"] = "#ffd24d",
+        ["Atlas Hideout"] = "#3dd68c",
+    };
     // Seeded-defaults guard: false until the atlas rules have been initialized once (either by seeding
     // the Citadel defaults when nodes are first read, or by any dashboard edit). Stops re-seeding.
-    public bool AtlasRulesInitialized { get; set; }
+    public bool AtlasRulesInitialized { get; set; } = true;
     // Separate guard for the built-in "Map Targets" preset (#6). Distinct from AtlasRulesInitialized so the
     // preset seeds ONCE even on a config from before the preset existed (where RulesInitialized was already
     // true). The seed is ADDITIVE — it only adds the built-in target names/colours, never clears user rules.
-    public bool AtlasCastlesSeeded { get; set; }
-    public bool AtlasOutpostsSeeded { get; set; }
-    public bool AtlasPlayerHideoutsSeeded { get; set; }
-    public bool AtlasTargetsSeeded { get; set; }
+    public bool AtlasCastlesSeeded { get; set; } = true;
+    public bool AtlasOutpostsSeeded { get; set; } = true;
+    public bool AtlasPlayerHideoutsSeeded { get; set; } = true;
+    public bool AtlasTargetsSeeded { get; set; } = true;
     // DEBUG: draw EVERY atlas node (overriding the highlight-only rule) — for offset/coverage diagnostics.
     // Off by default: normally only nodes matching AtlasHighlightTags (or manually selected) are drawn.
     public bool AtlasDrawAll { get; set; } = false;
@@ -134,7 +138,7 @@ public sealed class RadarSettings
     // common content type (e.g. Breach) is tracked across the whole atlas.
     public int AtlasAutoRouteMaxHops { get; set; } = 0;
     // Draw a biome-coloured border around tracked map labels on the open Atlas (richer in-game info). On by default.
-    public bool AtlasShowBiomeBorder { get; set; } = true;
+    public bool AtlasShowBiomeBorder { get; set; } = false;
     // Declutter filters (#3): suppress drawing rings/icons/routes on maps in these states. Completed maps
     // are hidden by default (you've run them); accessible-now maps stay visible. F10 route endpoints are
     // always drawn regardless. We already skip routing to completed maps.
@@ -143,7 +147,7 @@ public sealed class RadarSettings
     // On-node content icons (#5): draw the in-game content art (Breach/Boss/Essence/…) above tracked maps
     // and above FOGGED/off-screen maps the game isn't drawing icons for (never on already-visible nodes —
     // the game draws those itself). On by default. Size is the icon height in px before any scaling.
-    public bool AtlasShowContentIcons { get; set; } = true;
+    public bool AtlasShowContentIcons { get; set; } = false;
     public float AtlasContentIconSize { get; set; } = 26f;
     // Route chevron spacing (#4): gap between the directional arrowheads drawn along a route, as a multiple
     // of the chevron size (higher = more spread out). Mirrors the GameHelper2 Atlas plugin's RouteArrowSpacing.
@@ -152,40 +156,40 @@ public sealed class RadarSettings
     // (Citadels, Halls, Uniques, Expedition) recolours together. Seeded with sensible defaults once
     // (AtlasGroupsSeeded). A node in a group draws in the group colour when it has no per-rule colour.
     public List<AtlasMapGroup> AtlasGroups { get; set; } = new();
-    public bool AtlasGroupsSeeded { get; set; }
+    public bool AtlasGroupsSeeded { get; set; } = true;
 
     // One-time guard: false until the default "Abyss Lightless (Void)" monster display rule has been
     // seeded into display_rules.json. Set true after seeding so a user who deletes the rule keeps it gone.
-    public bool AbyssRuleSeeded { get; set; }
+    public bool AbyssRuleSeeded { get; set; } = true;
 
     // One-time guard: false until the curated icon glyphs have been applied to the stock display rules
     // (Skull/Crown/Chest/MapPin/…). The migration only retouches rules still on their OLD default shape,
     // so user customizations are preserved; set true afterward so it runs at most once.
-    public bool IconDefaultsApplied { get; set; }
+    public bool IconDefaultsApplied { get; set; } = true;
     // v2 guard: re-runs the icon migration with separator-insensitive name matching (the v1 pass missed the
     // rules whose names contain "·" due to a code-point mismatch) and the monster Magic/Rare glyphs.
-    public bool IconDefaultsApplied2 { get; set; }
+    public bool IconDefaultsApplied2 { get; set; } = true;
     // One-time guard: removes the stale legacy "watched" Diamond rules that duplicated (and shadowed) the
     // mechanic rules, gates Ritual/Breach/Essence to Object/Other so they can't tag league monsters, and
     // reskins the remaining navigation-POI diamonds. Set true afterward so it runs at most once.
-    public bool RuleCleanupV1 { get; set; }
+    public bool RuleCleanupV1 { get; set; } = true;
     // One-time guard: gives the non-monster mechanic/special rules a default in-game LABEL where they had
     // none (Strongbox/Essence/Shrine/Transition/chest rarities), so the marker shows text, not just an icon.
-    public bool MechanicLabelsV1 { get; set; }
+    public bool MechanicLabelsV1 { get; set; } = true;
     // One-time guard: broadens the ground-item category set from the old {Uniques,Runes,Essences,Currency}
     // to the full high-value set, now that non-uniques actually price + draw.
-    public bool GroundDefaultsV2 { get; set; }
+    public bool GroundDefaultsV2 { get; set; } = true;
     // One-time guard: bumps the monster Magic/Rare/Unique rule sizes — the detailed Fang/Claw/Skull glyphs
     // need ~1.5× the size the old flat shapes used to be legible at radar scale.
-    public bool IconSizesV1 { get; set; }
+    public bool IconSizesV1 { get; set; } = true;
     // One-time guard: folds the built-in tracked-tile rules (DisplayRules.BuiltInTileRules — currently the
     // WaygateDevice waygate) into existing display_rules.json configs. Additive; set true after seeding so a
     // user who deletes the rule keeps it gone. Fresh configs get them via DisplayRules.BuildDefault.
-    public bool BuiltInTileRulesSeeded { get; set; }
-    public bool CampaignRulesV1 { get; set; }
-    public bool SupplyChestRuleSeeded { get; set; }
-    public bool SupplyChestPathMigrated { get; set; }
-    public bool SupplyEstimateRuleSeeded { get; set; }
+    public bool BuiltInTileRulesSeeded { get; set; } = true;
+    public bool CampaignRulesV1 { get; set; } = true;
+    public bool SupplyChestRuleSeeded { get; set; } = true;
+    public bool SupplyChestPathMigrated { get; set; } = true;
+    public bool SupplyEstimateRuleSeeded { get; set; } = true;
 
     // F8 saves the user's choice across launches. Normal launches use this default when no choice is saved.
     public bool AutoFlaskEnabled { get; set; } = true;
@@ -221,7 +225,7 @@ public sealed class RadarSettings
 
     // ── Ground-item value overlay (unique drops): name + price over the loot icon, border if above value. ──
     public GroundItemSettings GroundItems { get; set; } = new();
-    public bool GroundForgemarksSeeded { get; set; }
+    public bool GroundForgemarksSeeded { get; set; } = true;
 
     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
     public HoverPriceSettings HoverPrice { get; set; } = new();
@@ -499,7 +503,7 @@ public sealed class MonolithSettings
 /// </summary>
 public sealed class CurrencyExchangeSettings
 {
-    public bool Enabled { get; set; } = true;
+    public bool Enabled { get; set; } = false;
     public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
 }
@@ -531,8 +535,8 @@ public sealed record ExpeditionSettings
     public bool ShowPlannedCircles { get; set; } = true;
     public bool ShowPlacedCircles { get; set; } = true;
     public bool MergeOverlappingCircles { get; set; } = true;
-    public bool ShowPathInWorld { get; set; } = true;
-    public bool ShowPathOnMap { get; set; } = true;
+    public bool ShowPathInWorld { get; set; } = false;
+    public bool ShowPathOnMap { get; set; } = false;
     public bool ShowWarningRemnants { get; set; } = true;
     public bool HideNavPathsInExpedition { get; set; }
     public string CalculateHotkey { get; set; } = "F5";
@@ -660,11 +664,7 @@ public sealed class GroundItemSettings
     public bool AnchorValuesToTags { get; set; } = true;
     // Which item-value category GROUPS get a ground label (see RadarApp.CategoryGroup). Default: uniques +
     // the high-value stackables. Empty list ⇒ nothing shows.
-    public List<string> Categories { get; set; } = new()
-    {
-        "Uniques", "Currency", "Forgemarks", "Runes", "SoulCores", "Essences", "Fragments",
-        "UncutGems", "Delirium", "Tablets", "Idols", "Abyss", "Ritual",
-    };
+    public List<string> Categories { get; set; } = new();
 }
 
 /// <summary>Optional local build-fit hints while inspecting rare gear.</summary>
@@ -683,7 +683,7 @@ public sealed class RareScoringSettings
 /// item shows.</summary>
 public sealed class HoverPriceSettings
 {
-    public bool Enabled { get; set; } = true;
+    public bool Enabled { get; set; } = false;
     public bool ShowItemInspection { get; set; }
     public double HighlightMinEx { get; set; } = 10.0;   // emphasize the chip when the (stack) value ≥ this many Exalted
 }
@@ -701,17 +701,17 @@ public sealed class RadarStyles
     public IconStyle MonsterUnique { get; set; } = new("Skull",    "#FF7300", 1.00f, 8.0f);
 
     // Other entity categories.
-    public IconStyle Player        { get; set; } = new("Person",  "#4DF2FF", 1.00f, 3.4f);
-    public IconStyle Npc           { get; set; } = new("Chat",    "#FFD933", 0.95f, 4.2f);
-    public IconStyle ChestRare     { get; set; } = new("Chest",   "#FFD926", 0.95f, 5.0f);
-    public IconStyle ChestUnique   { get; set; } = new("Crown",   "#FF7300", 0.95f, 5.5f);
+    public IconStyle Player        { get; set; } = new("Person",  "#4DF2FF", 1.00f, 3.4f) { Enabled = false };
+    public IconStyle Npc           { get; set; } = new("Chat",    "#FFD933", 0.95f, 4.2f) { Enabled = false };
+    public IconStyle ChestRare     { get; set; } = new("Chest",   "#FFD926", 0.95f, 5.0f) { Enabled = false };
+    public IconStyle ChestUnique   { get; set; } = new("Crown",   "#FF7300", 0.95f, 5.5f) { Enabled = false };
     public IconStyle ChestMagic    { get; set; } = new("Chest",   "#7AA2FF", 0.90f, 4.2f) { Enabled = false };
     public IconStyle ChestNormal   { get; set; } = new("Chest",   "#C8C8C8", 0.85f, 3.8f) { Enabled = false };
-    public IconStyle Transition    { get; set; } = new("Stairs",  "#66FF99", 0.95f, 5.0f);
-    public IconStyle Poi           { get; set; } = new("MapPin",  "#8CBFFF", 0.80f, 3.6f);
+    public IconStyle Transition    { get; set; } = new("Stairs",  "#66FF99", 0.95f, 5.0f) { Enabled = false };
+    public IconStyle Poi           { get; set; } = new("MapPin",  "#8CBFFF", 0.80f, 3.6f) { Enabled = false };
 
     // Tile landmarks (shape marker + text label at the group centroid).
-    public IconStyle Landmark      { get; set; } = new("Diamond", "#F259F2", 1.00f, 5.0f);
+    public IconStyle Landmark      { get; set; } = new("Diamond", "#F259F2", 1.00f, 5.0f) { Enabled = false };
 
     // Metadata-matched overrides (first enabled match wins). Seeded with common PoE2 mechanics.
     public List<MechanicStyle> Mechanics { get; set; } = new()

@@ -248,6 +248,7 @@ public sealed class DisplayRules
     public static DisplayRule SupplyChestRule() => new()
     {
         Name = Poe2Live.SupplyChestName,
+        Enabled = false,
         Categories = new() { "Chest" },
         Match = new() { Poe2Live.SupplyChestMetadata, Poe2Live.SupplyChestDirectoryMetadata + "*" },
         Chest = "Unopened",
@@ -257,16 +258,17 @@ public sealed class DisplayRules
         Color = "#F2E55A",
         Size = 6f,
         Label = Poe2Live.SupplyChestName,
-        Navigable = true,
+        Navigable = false,
     };
 
     public static DisplayRule SupplyEstimateRule() => new()
     {
         Name = "Supplies Chest (estimate)",
+        Enabled = false,
         Categories = new() { "Tile" },
         Match = new() { SupplyTerrain.Path },
         Shape = "Ring", Color = "#FFB347", Size = 7f,
-        Label = SupplyTerrain.Label, Navigable = true,
+        Label = SupplyTerrain.Label, Navigable = false,
     };
 
     public static IEnumerable<DisplayRule> ChestRarityRules(RadarStyles styles)
@@ -290,7 +292,7 @@ public sealed class DisplayRules
         // WaygateDevice). A yellow "Eye" marker; category auto-radar can select it as a mechanic.
         new DisplayRule
         {
-            Name = "WaygateDevice", Categories = new() { "Tile" }, Match = new() { "WaygateDevice" },
+            Name = "WaygateDevice", Enabled = false, Categories = new() { "Tile" }, Match = new() { "WaygateDevice" },
             Shape = "Eye", Color = "#F2E55A", Opacity = 1f, Size = 5f, Label = "WaygateDevice", Navigable = false,
         },
     };

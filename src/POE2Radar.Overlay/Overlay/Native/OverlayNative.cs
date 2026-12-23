@@ -297,6 +297,10 @@ internal static partial class OverlayNative
     [DllImport("user32.dll")]
     public static extern nint LoadIconW(nint hInstance, nint lpIconName);
 
+    /// <summary>Extracts the first icon embedded in an executable (the ApplicationIcon resource).</summary>
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint ExtractIconExW(string lpszFile, int nIconIndex, out nint phiconLarge, out nint phiconSmall, uint nIcons);
+
     [DllImport("user32.dll")]
     public static extern nint CreatePopupMenu();
 

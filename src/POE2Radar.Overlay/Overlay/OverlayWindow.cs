@@ -94,6 +94,20 @@ public sealed class OverlayWindow : IDisposable
     /// <summary>Add a system-tray icon so users have an obvious way to quit (right-click → Exit).</summary>
     private void AddTrayIcon()
     {
+        // Use the app's embedded icon (ApplicationIcon) instead of the generic system application icon.
+        nint trayIcon = 0;
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe))
+                OverlayNative.ExtractIconExW(exe, 0, out trayIcon, out _, 1);
+        }
+        catch { /* fall back to the system icon below */ }
+        if (trayIcon == 0)
+            trayIcon = OverlayNative.LoadIconW(_hInstance, OverlayNative.IDI_APPLICATION);
+        if (trayIcon == 0)
+            trayIcon = OverlayNative.LoadIconW(0, OverlayNative.IDI_APPLICATION);
+
         var nid = new OverlayNative.NOTIFYICONDATAW
         {
             cbSize           = (uint)Marshal.SizeOf<OverlayNative.NOTIFYICONDATAW>(),
@@ -101,7 +115,7 @@ public sealed class OverlayWindow : IDisposable
             uID              = 1,
             uFlags           = OverlayNative.NIF_MESSAGE | OverlayNative.NIF_ICON | OverlayNative.NIF_TIP,
             uCallbackMessage = WmTrayCallback,
-            hIcon            = OverlayNative.LoadIconW(0, OverlayNative.IDI_APPLICATION),
+            hIcon            = trayIcon,
             szTip            = "POE2Radar — right-click to Exit",
             szInfo           = "",
             szInfoTitle      = "",

@@ -1,3 +1,5 @@
+> **Fork note:** this is [Sikaka/POE2Radar](https://github.com/Sikaka/POE2Radar) v0.21.0 plus a hideout-rewards patch (Atlas Player Hideout rewards, hidden Atlas Hideout map nodes, quieter default config, app icon). See [HIDEOUTS.md](HIDEOUTS.md) for details and the patch.
+
 # POE2Radar
 
 An external, mostly read-only **map/radar overlay for Path of Exile 2**.

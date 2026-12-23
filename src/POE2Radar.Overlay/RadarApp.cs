@@ -3026,6 +3026,18 @@ public sealed class RadarApp : IDisposable
         var nodes = _inGameStateForApi != 0 ? _atlas.ReadNodes(_inGameStateForApi) : new List<Poe2Atlas.AtlasNodeLive>();
         var d = _atlas.Read(_lastAreaInstance, nodes);
         var vis = nodes.Where(n => n.Visible).ToList();
+        var hideouts = nodes.Where(n => n.Kind == Poe2Atlas.PlayerHideoutKind || n.Kind == "Atlas Hideout" || !string.IsNullOrEmpty(n.Reward)).ToList();
+        var hideoutHops = new Dictionary<(int, int), int>();
+        if (hideouts.Count > 0)
+        {
+            // Fewest maps to run from the accessible-now frontier — same primitive as auto-routing.
+            var hopSources = nodes.Where(n => n.Accessible).Select(n => n.Grid).ToList();
+            if (hopSources.Count == 0 && _atlas.CurrentNodeGrid() is { } curGrid && _atlas.GraphHas(curGrid)) hopSources.Add(curGrid);
+            var hopGoals = hideouts.Where(h => !h.Completed).Select(h => h.Grid).ToList();
+            if (hopSources.Count > 0 && hopGoals.Count > 0)
+                foreach (var kv in _atlas.RoutesFromSources(hopSources, hopGoals))
+                    hideoutHops[kv.Key] = kv.Value.Count - 1;
+        }
         return new
         {
             located = d.Located,
@@ -3100,8 +3112,35 @@ public sealed class RadarApp : IDisposable
                     unlocked = n.Unlocked, visited = n.Visited, visible = n.Visible,
                     accessible = n.Accessible, completed = n.Completed, kind = n.Kind,
                     x = (int)n.X, y = (int)n.Y, map = n.MapName, code = n.MapCode,
-                    gridX = n.GridX, gridY = n.GridY, tags = n.Tags,
+                    gridX = n.GridX, gridY = n.GridY, tags = n.Tags, reward = n.Reward,
                 }),
+            // Player hideouts with their reward (Mageblood, Headhunter, …) and the fewest maps to run
+            // from the accessible-now frontier (null when unreachable/done). Sorted closest first.
+            hideouts = hideouts
+                .OrderBy(h => hideoutHops.TryGetValue(h.Grid, out var hp) ? hp : int.MaxValue)
+                .ThenBy(h => h.Reward ?? "")
+                .Select(h => new
+                {
+                    el = ((long)h.Element).ToString(),
+                    gridX = h.GridX, gridY = h.GridY, map = h.MapName, code = h.MapCode, reward = h.Reward,
+                    type = h.Kind == "Atlas Hideout" && string.IsNullOrEmpty(h.Reward) ? "atlas-map" : "player",
+                    unlocked = h.Unlocked, visited = h.Visited, accessible = h.Accessible, visible = h.Visible,
+                    hops = hideoutHops.TryGetValue(h.Grid, out var hh) ? hh : (int?)null,
+                }),
+            // Distinct hideout reward names (+ count) — selectable as highlight/route targets like content.
+            allRewards = nodes.Where(n => !string.IsNullOrEmpty(n.Reward)).GroupBy(n => n.Reward!)
+                .OrderByDescending(g => g.Count()).Select(g => new { tag = g.Key, count = g.Count() }),
+            // Diagnostics for the runtime-discovered HideoutRewards row/table offsets.
+            hideoutDebug = new
+            {
+                offsetsDiscovered = _atlas.HideoutOffsetsDiscovered,
+                tableFound = _atlas.HideoutTableFound,
+                rowOffset = $"0x{_atlas.HideoutRowOffset:X}",
+                tableOffset = $"0x{_atlas.HideoutTableOffset:X}",
+                rowTextOffset = $"0x{_atlas.HideoutRowTextOffset:X}",
+                total = hideouts.Count,
+                withReward = hideouts.Count(h => !string.IsNullOrEmpty(h.Reward)),
+            },
         };
     }
 
@@ -3308,6 +3347,7 @@ public sealed class RadarApp : IDisposable
             if (set.Count == 0) return null;
             if (!string.IsNullOrEmpty(nd.MapCode) && set.Contains(nd.MapCode)) return nd.MapCode;
             if (!string.IsNullOrEmpty(nd.MapName) && set.Contains(nd.MapName)) return nd.MapName;
+            if (!string.IsNullOrEmpty(nd.Reward) && set.Contains(nd.Reward)) return nd.Reward;
             if (nd.Tags is { Count: > 0 }) foreach (var t in nd.Tags) if (set.Contains(t)) return t;
             if (!string.IsNullOrEmpty(nd.Kind) && nd.Kind != "Normal" && set.Contains(nd.Kind)) return nd.Kind;
             // maps.json classification (#7): type (e.g. "unique") + cross-cutting tags (lineage/arbiter),
@@ -3369,11 +3409,13 @@ public sealed class RadarApp : IDisposable
             var label = matched ?? (isTracked || isNav || isArrow
                 ? (n.Tags is { Count: > 0 } ? n.Tags[0] : (string.IsNullOrEmpty(n.MapName) ? null : n.MapName))
                 : null);   // icon-only fogged marks carry no label (icons alone)
+            // A matched hideout shows its reward name on the ring/label (e.g. "Mageblood").
+            if (!string.IsNullOrEmpty(n.Reward) && (isTracked || isNav || isArrow)) label = n.Reward;
             string? color = matched != null && _settings.AtlasHighlightColors.TryGetValue(matched, out var c) ? c
                 : (groupColor != null && !string.IsNullOrEmpty(n.MapName) && groupColor.TryGetValue(n.MapName, out var gc) ? gc : null);
             // Route to NAV tiles that aren't already done — independent of the ring/arrow toggles.
             if (isNav && !n.Completed) { trackedGrids.Add(n.Grid); gridColor[n.Grid] = color; }
-            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow, isNav, n.Element, contentIcons, n.Visible));
+            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow || selected, isNav, n.Element, contentIcons, n.Visible));
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────

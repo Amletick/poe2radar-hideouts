@@ -491,6 +491,8 @@ internal static class DashboardHtml
               <button class="chip" data-preset="bosses">Bosses</button>
               <button class="chip" data-preset="towers">Towers</button>
               <button class="chip" data-preset="uniques">Uniques</button>
+              <button class="chip" data-preset="hideouts">Hideouts</button>
+              <button class="chip" data-preset="mageblood">&#9733; Mageblood</button>
             </div>
 
             <!-- display options (#3 declutter / #5 content icons) — persisted via /api/settings -->
@@ -511,6 +513,7 @@ internal static class DashboardHtml
               <button class="chip" data-group="Kind">Kind</button>
               <button class="chip" data-group="Type">Type</button>
               <button class="chip" data-group="Content">Content</button>
+              <button class="chip" data-group="Reward">Reward</button>
               <button class="chip" data-group="Map">Map</button>
               <span style="flex:1"></span>
               <button class="chip" id="atlasHlSelOnly">Active only</button>
@@ -521,6 +524,20 @@ internal static class DashboardHtml
             <div id="atlasHlTable" style="max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:6px">
               <span class="hint-row" style="padding:8px;display:block">Open the Atlas in-game + Refresh to list filters.</span>
             </div>
+          </div>
+
+          <!-- Hideout rewards: every live PlayerAtlasHideout node with its reward and map distance. -->
+          <div class="card" style="grid-column:1/-1">
+            <h3 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">Hideout rewards
+              <span class="tag" id="hideoutsStatus">&mdash;</span>
+              <span style="flex:1"></span>
+              <input type="search" id="hideoutFilter" placeholder="filter reward (e.g. Mageblood)" style="width:220px">
+              <label style="font-size:12px" title="Show only hideouts the game still hides under fog"><input type="checkbox" id="hideoutFogOnly"> fogged only</label>
+            </h3>
+            <div id="hideoutsList" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:6px">
+              <span class="hint-row" style="padding:8px;display:block">Open the Atlas in-game + Refresh to read hideouts.</span>
+            </div>
+            <div class="hint-row" style="margin-top:8px">Maps to run = fewest hops from the accessible-now frontier over the Atlas connection graph. Click a row to highlight it in-game; when it is off-screen the overlay draws an edge arrow pointing at it. Atlas Hideout map nodes (Felled / Shrine / Canal / Limestone) are listed even while locked/fogged; Player Hideout reward nodes appear only when the server has placed them on your atlas.</div>
           </div>
 
           <!-- #7 colour groups: a named set of map names that all draw in one ring/label colour. -->
@@ -1673,10 +1690,12 @@ function renderAtlas(){
   const st=$('#atlasStatus'); const nd=d.nodes;
   if(!(nd&&nd.total)) st.textContent = d.note || 'atlas closed — open it in-game + Refresh';
   else st.textContent = nd.total+' nodes · '+nd.hasContent+' with content · '
-        +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters';
+        +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters'
+        +' · '+(d.hideouts?.length||0)+' hideouts';
   // Seed active rules from the overlay (once): tracked + arrow sets. Then render the filter table.
   if(atlasHl===null){ atlasHl=new Set((d.highlightTags||[]).map(t=>t.toLowerCase())); atlasNav=new Set((d.navTags||[]).map(t=>t.toLowerCase())); atlasArrow=new Set((d.arrowTags||[]).map(t=>t.toLowerCase())); }
   renderAtlasHighlight(d);
+  renderHideouts(d);
 }
 // Biome index → friendly-ish label (best-effort; index is the ground truth).
 const BIOMES=['Grass','Sand','Swamp','Forest','Snow','Stone','Volcanic','Coast','Cave','Vaal','Water','Desert','Special'];
@@ -1688,7 +1707,7 @@ const biomeName=i=>(i>=0&&i<BIOMES.length)?BIOMES[i]:('biome '+i);
 function catContent(t){ const s=t.toLowerCase(); if(/not shown|\[dnt\]/.test(s))return'Hidden'; if(/boss/.test(s))return'Boss'; if(/influence/.test(s))return'Influence'; return'Mechanic'; }
 function catMap(t){ const s=t.toLowerCase(); if(/citadel/.test(s))return'Citadel'; if(/tower/.test(s))return'Tower'; if(/temple/.test(s))return'Temple'; if(/vaal/.test(s))return'Vaal'; return'Map'; }
 // Per-category colour (badge tint).
-const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
+const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d','Atlas Hideout':'#3dd68c',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b',Reward:'#ffd24d'};
 function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:'+c+'26;color:'+c+';border:1px solid '+c+'66">'+esc(cat)+'</span>'; }
 // Build the unified filter list (content + map) with {title,count,cat,group}.
 function atlasFilterRows(d){
@@ -1698,6 +1717,8 @@ function atlasFilterRows(d){
   // Type rows (#7): maps.json type/tags — unique / lineage / arbiter. One-click route-to-all-of-a-kind.
   (d.allDataTags||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Type',cat:'Type'}));
   (d.allTags||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Content',cat:catContent(t.tag),desc:t.desc}));
+  // Hideout reward rows: toggle Highlight/Nav/Arrow on "Mageblood" to ring/route to every hideout with it.
+  (d.allRewards||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Reward',cat:'Reward'}));
   (d.allMaps||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Map',cat:catMap(t.tag)}));
   return rows;
 }
@@ -1799,12 +1820,53 @@ const ATLAS_PRESETS={
   bosses:  {m:r=>/boss/i.test(r.title),                       trk:1,nav:0,arw:0},
   towers:  {m:r=>r.cat==='Tower'||/tower/i.test(r.title),     trk:1,nav:1,arw:0},
   uniques: {m:r=>r.cat==='Unique'||/unique/i.test(r.title),   trk:1,nav:1,arw:0},
+  hideouts:{m:r=>r.group==='Kind'&&r.title==='Player Hideout', trk:1,nav:1,arw:1},
+  mageblood:{m:r=>r.group==='Reward'&&/mageblood/i.test(r.title), trk:1,nav:1,arw:1},
 };
 $$('#atlasPresets [data-preset]').forEach(b=>b.addEventListener('click',()=>{
   const p=ATLAS_PRESETS[b.dataset.preset]; if(!p||!atlasData) return;
   atlasFilterRows(atlasData).filter(p.m).forEach(r=>{ const k=r.title.toLowerCase(); if(p.trk)atlasHl.add(k); if(p.nav)atlasNav.add(k); if(p.arw)atlasArrow.add(k); });
   renderAtlasHighlight(atlasData); postAtlasHighlight();
 }));
+
+// Hideout rewards panel: every live PlayerAtlasHideout node with its reward + maps-to-run.
+function hideoutStateText(h){ return h.visited ? 'visited' : (h.unlocked ? 'unlocked' : 'fogged'); }
+function renderHideouts(d){
+  const box=$('#hideoutsList'), st=$('#hideoutsStatus'); if(!box) return;
+  const all=(d.hideouts||[]);
+  if(st) st.textContent = all.length ? (all.length+' found · '+all.filter(h=>h.type==='player').length+' player · '+all.filter(h=>h.type==='atlas-map').length+' atlas map · '+all.filter(h=>h.reward).length+' with reward') : 'none';
+  if(all.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No hideouts on the live atlas (open it in-game + Refresh).</span>'; return; }
+  const flt=($('#hideoutFilter')?.value||'').trim().toLowerCase();
+  const fogOnly=!!$('#hideoutFogOnly')?.checked;
+  let list=all;
+  if(flt) list=list.filter(h=>((h.reward||'').toLowerCase().includes(flt))||((h.map||'').toLowerCase().includes(flt))
+      ||((h.code||'').toLowerCase().includes(flt))||((h.gridX+','+h.gridY).includes(flt)));
+  if(fogOnly) list=list.filter(h=>!h.unlocked&&!h.visited);
+  if(list.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No hideouts match the filter (of '+all.length+').</span>'; return; }
+  const cell='display:grid;grid-template-columns:90px 1fr 90px 110px 70px;gap:8px;align-items:center;padding:5px 9px';
+  let html='<div style="'+cell+';position:sticky;top:0;background:var(--panel,#1a1a1a);border-bottom:1px solid var(--line);font-weight:600;font-size:11px;text-transform:uppercase;opacity:.75"><span>Grid</span><span>Reward</span><span>Maps to run</span><span>State</span><span>Map</span></div>';
+  html+=list.map(h=>{
+    const sel=atlasSel.has(h.el)?' sel':'';
+    const rw=h.reward?('<span class="ntag tv" style="color:#ffd24d">'+esc(h.reward)+'</span>')
+      :(h.type==='atlas-map'?'<span class="ntag tc" title="Atlas Hideout map (unlocks a hideout tileset)">Atlas Hideout map</span>':'<span class="hint-row">&mdash;</span>');
+    const hops=h.visited?'done':((h.hops!==null&&h.hops!==undefined)?(''+h.hops):'&mdash;');
+    return '<div class="hrow nrow'+sel+'" data-el="'+esc(h.el)+'" title="click = highlight in-game" style="'+cell+';cursor:pointer;border-bottom:1px solid var(--line)">'
+      +'<span class="amono">'+h.gridX+','+h.gridY+'</span>'
+      +'<span>'+rw+'</span>'
+      +'<span class="amono">'+esc(hops)+'</span>'
+      +'<span>'+esc(hideoutStateText(h))+(h.accessible?' · runnable':'')+'</span>'
+      +'<span title="'+esc(h.map||'')+'">'+esc(h.map||'&mdash;')+'</span></div>';
+  }).join('');
+  box.innerHTML=html;
+  $$('#hideoutsList .hrow[data-el]').forEach(row=>row.onclick=()=>{
+    const el=row.dataset.el;
+    if(atlasSel.has(el)) atlasSel.delete(el); else atlasSel.add(el);
+    renderHideouts(d);
+    postAtlasSel();
+  });
+}
+$('#hideoutFilter')?.addEventListener('input',()=>{ if(atlasData) renderHideouts(atlasData); });
+$('#hideoutFogOnly')?.addEventListener('change',()=>{ if(atlasData) renderHideouts(atlasData); });
 
 // Live-nodes grid: each row is a real atlas node. Click a row to SELECT it → the overlay highlights
 // it in-game (projection calibration loop). Selection is the set of element addresses.
@@ -1813,16 +1875,18 @@ function renderAtlasNodes(d, f){
   if(f) list=list.filter(n=> (''+n.id).includes(f) || biomeName(n.biome).toLowerCase().includes(f)
       || (n.map||'').toLowerCase().includes(f) || (n.hasContent&&'content'.includes(f))
       || (!n.visited&&'unvisited'.includes(f)) || ('biome '+n.biome).includes(f)
-      || (n.tags||[]).some(t=>t.toLowerCase().includes(f)));   // match on map name + content names
+      || (n.reward||'').toLowerCase().includes(f)
+      || (n.tags||[]).some(t=>t.toLowerCase().includes(f)));   // match on map name + content names + reward
   if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">No live nodes (open the Atlas in-game, then Refresh).</div>'; return; }
   // Content nodes first (the interesting ones), then by tag count.
   list=list.slice().sort((a,b)=>((b.tags||[]).length)-((a.tags||[]).length));
   const head='<div class="arow ahead nrow"><span>Map</span><span>Content</span><span>Biome</span><span>Pos</span></div>';
   const body=list.slice(0,1200).map(n=>{
     const sel=atlasSel.has(n.el)?' sel':'';
-    const hot=((n.map&&atlasHl.has(n.map.toLowerCase()))||(n.tags||[]).some(t=>atlasHl.has(t.toLowerCase())));
+    const hot=((n.map&&atlasHl.has(n.map.toLowerCase()))||(n.reward&&atlasHl.has(n.reward.toLowerCase()))||(n.tags||[]).some(t=>atlasHl.has(t.toLowerCase())));
     const val=(n.tags&&n.tags.length)?' val':'';
-    const content=(n.tags||[]).map(t=>'<span class="ntag tc">'+esc(t)+'</span>').join(' ')||'<span class="hint-row">—</span>';
+    const rwtag=(n.reward?'<span class="ntag tv" style="color:#ffd24d" title="Hideout reward">'+esc(n.reward)+'</span> ':'');
+    const content=rwtag+((n.tags||[]).map(t=>'<span class="ntag tc">'+esc(t)+'</span>').join(' ')||'<span class="hint-row">—</span>');
     return '<div class="arow nrow'+val+sel+(hot?' sel':'')+'" data-el="'+esc(n.el)+'">'
       +'<span title="'+esc(n.map||'')+'">'+esc(n.map||'—')+(n.visited?' <span class="ntag tv">✓</span>':'')+'</span>'
       +'<span>'+content+'</span><span>'+esc(biomeName(n.biome))+'</span>'
