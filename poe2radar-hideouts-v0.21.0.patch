@@ -1,0 +1,2219 @@
+diff --git a/HIDEOUTS.md b/HIDEOUTS.md
+new file mode 100644
+index 0000000..6e0fa62
+--- /dev/null
++++ b/HIDEOUTS.md
+@@ -0,0 +1,75 @@
++# Hideout rewards fork (POE2Radar + hideout reward reader)
++
++This is a fork of [Sikaka/POE2Radar](https://github.com/Sikaka/POE2Radar) (MIT), pinned to
++upstream **v0.21.0**, with additions focused on Atlas hideouts plus a quieter default config.
++
++## What was added
++
++**Core (`src/POE2Radar.Core/Game/Poe2Atlas.cs`, `Poe2Offsets.cs`)**
++- `AtlasNodeLive.Reward` — reward display name for `PlayerAtlasHideout` nodes (null otherwise).
++- `ResolveTags` reads the reward through the node's DatFk row/table:
++  row pointer → `HideoutRewards` file holder (`+0x08` name pointer) → UTF-16 string at the row's
++  unaligned `+0x1E` pointer.
++- Hidden Atlas Hideout map nodes (`MapHideout*`, e.g. `MapHideoutFelled_Claimable`) are classified
++  as Kind `Atlas Hideout`, so they can be highlighted / routed / arrowed even while locked/fogged.
++- `AtlasHideout` offsets live in `Poe2Offsets.cs` (`RowPtr`, `TablePtr`, `TableNamePtr`, `RowTextPtr`).
++
++**Overlay (`src/POE2Radar.Overlay/RadarApp.cs`)**
++- `/api/atlas` now returns:
++  - `nodeList[].reward`
++  - `hideouts[]` with `gridX, gridY, reward, unlocked, visited, accessible, visible, hops, type`
++    (`type` = `player` or `atlas-map`; `hops` = fewest maps to run from the accessible-now frontier,
++    via the existing `Poe2Atlas.RoutesFromSources` multi-source BFS; null when unreachable/done)
++  - `allRewards[]` (distinct reward names + counts)
++  - `hideoutDebug` (offsets-discovery diagnostics)
++- Atlas highlight/route rule matching also matches `Reward`, so a rule named `Mageblood`
++  rings / routes to every hideout with that reward.
++- A matched hideout's in-game label shows its reward name instead of "Player Hideout".
++- A selected/clicked atlas node gets the off-screen arrow too.
++
++**Dashboard (`src/POE2Radar.Overlay/Web/DashboardHtml.cs`)**
++- **Hideouts** card on the Atlas tab: grid, reward, maps-to-run, state (`visited` / `unlocked` /
++  `fogged`), map name, type (`player` / `atlas-map`); search filter (e.g. `Mageblood`),
++  `fogged only` checkbox, click row = highlight in-game.
++- Reward rows in the filter table + `Hideouts` / `Mageblood` quick presets and a `Reward`
++  group button; `Atlas Hideout` kind with its own colour.
++
++**Defaults (config only, no functionality removed)**
++- `RadarSettings.cs`, `DisplayRules.cs`, `default_watched.json`: out of the box the overlay draws
++  **only hideouts on the Atlas** (`Player Hideout` + `Atlas Hideout`: ring, arrow, route) and
++  **only mechanics on the in-game map** (Expedition, Ritual, Breach, Strongbox, Essence, Shrine)
++  plus the **Expedition price check** (Monolith Rewards: map marker, nearby panel, Runeshape
++  Combinations prices). Everything else (monsters, HP bars, terrain, ground loot prices, hover
++  price, exchange, pathing, landmarks, campaign markers, etc.) is off by default and can be
++  re-enabled in the dashboard.
++
++**Icon**
++- `src/POE2Radar.Overlay/Assets/app.ico` embedded as the exe icon and used for the tray icon.
++
++## Build
++
++Requires the .NET 10 SDK (project targets `net10.0-windows`).
++
++```powershell
++dotnet publish src/POE2Radar.Overlay/POE2Radar.Overlay.csproj -c Release -r win-x64 `
++  --self-contained true -p:PublishSingleFile=true `
++  -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
++  -p:DebugType=none -p:DebugSymbols=false -o publish
++```
++
++Run `publish/POE2Radar.Overlay.exe` as Administrator with PoE 2 running, open the Atlas in-game,
++open the dashboard (`http://localhost:7777`, or F12 in-game) and press **Refresh** on the Atlas tab.
++
++A ready build (single-file, self-contained win-x64) and the raw patch against upstream v0.21.0 are
++attached to the GitHub Releases of this fork; the same patch is also committed as
++`poe2radar-hideouts-v0.21.0.patch`.
++
++## Notes / limitations
++
++- Read-only: the overlay only reads game memory; it does not inject or write to the game.
++- The reward text is read from the client's own loaded `HideoutRewards` DatFk table, so no atlas
++  seed is needed and unexplored (fogged) nodes are read the same way as revealed ones if the
++  client keeps them in the atlas canvas.
++- If the reward reader cannot find the `HideoutRewards` holder on a future patch, the hideouts
++  card still lists hideouts (kind `Player Hideout`) but with an empty reward; re-check
++  `AtlasHideout` in `Poe2Offsets.cs`.
+diff --git a/README.md b/README.md
+index d04efbf..a9d1e3f 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,5 @@
++> **Fork note:** this is [Sikaka/POE2Radar](https://github.com/Sikaka/POE2Radar) v0.21.0 plus a hideout-rewards patch (Atlas Player Hideout rewards, hidden Atlas Hideout map nodes, quieter default config, app icon). See [HIDEOUTS.md](HIDEOUTS.md) for details and the patch.
++
+ # POE2Radar
+ 
+ An external, mostly read-only **map/radar overlay for Path of Exile 2**.
+diff --git a/src/POE2Radar.Core/Game/Poe2Atlas.cs b/src/POE2Radar.Core/Game/Poe2Atlas.cs
+index 1505059..6959c7d 100644
+--- a/src/POE2Radar.Core/Game/Poe2Atlas.cs
++++ b/src/POE2Radar.Core/Game/Poe2Atlas.cs
+@@ -27,6 +27,9 @@ public sealed class Poe2Atlas
+     public static string Classify(string code)
+     {
+         if (code == PlayerHideoutCode) return PlayerHideoutKind;
++        // Hidden Atlas Hideout maps (Felled / Shrine / Canal / Limestone, code like
++        // "MapHideoutFelled_Claimable"): the client knows their position even while locked/fogged.
++        if (code.StartsWith("MapHideout", StringComparison.OrdinalIgnoreCase)) return "Atlas Hideout";
+         if (code.StartsWith("Conquerors_Castle_", StringComparison.Ordinal)) return "Castle";
+         // Jade Isles uses a Citadel-shaped internal ID but is an anomaly boss map (PR #21).
+         if (code == "MapUberBoss_JadeCitadel") return "Boss";
+@@ -131,7 +134,7 @@ public sealed class Poe2Atlas
+         float X, float Y, float W, float H, float Scale, bool Visible, int IconType,
+         int GridX, int GridY, string MapName, string MapCode, IReadOnlyList<string> Tags,
+         bool Accessible, bool Completed, string Kind,
+-        string MapType, string MapGroup, IReadOnlyList<string> MapDataTags)
++        string MapType, string MapGroup, IReadOnlyList<string> MapDataTags, string? Reward = null)
+     {
+         /// <summary>The node's atlas grid coordinate (<see cref="Poe2Offsets.AtlasNode.GridPos"/>) — the
+         /// key into the connection graph for routing (unique per node; stable while the atlas is open).</summary>
+@@ -149,7 +152,15 @@ public sealed class Poe2Atlas
+     private int _nodeRetry;      // throttle re-detection when not located
+     private int _hiddenTicks;    // counts ticks the cached canvas read as hidden (self-heal a stale cache)
+     // Map names and content tags are cached per element and resolved in batches.
+-    private readonly Dictionary<nint, (string code, string map, string[] content, AtlasMapData.MapMeta meta)> _tagCache = new();
++    private readonly Dictionary<nint, (string code, string map, string[] content, AtlasMapData.MapMeta meta, string? reward)> _tagCache = new();
++    // Hideout reward lookup: the DatFk file holder for "HideoutRewards" plus the runtime-discovered
++    // node-field offsets (the +0x3F8/+0x400 pair is only valid on the pre-2026-09-05 layout).
++    private nint _hideoutTable;
++    private readonly HashSet<nint> _notHideoutTables = new();
++    private int _hideoutRowOff = Poe2.AtlasHideout.RowPtr;
++    private int _hideoutTableOff = Poe2.AtlasHideout.TablePtr;
++    private int _hideoutRowTextOff = Poe2.AtlasHideout.RowTextPtr;
++    private bool _hideoutOffsetsDiscovered;
+     private static readonly string[] NoTags = Array.Empty<string>();
+ 
+     // Atlas adjacency is cached until the canvas's edge vector changes bounds.
+@@ -277,13 +288,13 @@ public sealed class Poe2Atlas
+             if (!_tagCache.TryGetValue(el, out var resolved))
+             {
+                 if (resolveBudget > 0) { resolved = ResolveTags(el); _tagCache[el] = resolved; resolveBudget--; }
+-                else { resolved = ("", "", NoTags, default); allCached = false; } // budget spent — retried next call (not cached)
++                else { resolved = ("", "", NoTags, default, null); allCached = false; } // budget spent — retried next call (not cached)
+             }
+             var kind = IsUsableRecruitmentOutpost(resolved.code, accessible, completed)
+                 ? UsableOutpostKind : Classify(resolved.code);
+             var meta = resolved.meta;             // offline maps.json classification (type/group/tags); default when unmapped
+             outNodes.Add(new AtlasNodeLive(el, id, content, state, biome, flags, 0, x, y, w, h, scale, visible, 0, gridX, gridY, resolved.map, resolved.code, resolved.content, accessible, completed, kind,
+-                meta.Type ?? "", meta.Group ?? "", meta.Tags ?? NoTags));
++                meta.Type ?? "", meta.Group ?? "", meta.Tags ?? NoTags, resolved.reward));
+         }
+         if (matched < 8) { outNodes.Clear(); Invalidate(); return false; } // canvas no longer the node container
+         AllTagsResolved = allCached;   // true once every node's tags are cached (seed defaults only then)
+@@ -303,6 +314,8 @@ public sealed class Poe2Atlas
+         _hiddenTicks = 0;
+         AllTagsResolved = false;
+         _tagCache.Clear();
++        _hideoutTable = 0;
++        _notHideoutTables.Clear();
+         ClearGraph();
+         _currentNodeGrid = null;
+     }
+@@ -600,7 +613,7 @@ public sealed class Poe2Atlas
+     /// the headline content (row+0x38 → content row +0x30 name, e.g. "Powerful Map Boss") plus the league
+     /// mechanics harvested from the stats sub-struct (row+0x50): stat ids "map_atlas_node_has_&lt;x&gt;"
+     /// → "X" (Breach, Delirium, …). Validated live 2026-06-07; re-confirm offsets via Research --atlas-resolve.</summary>
+-    private (string code, string map, string[] content, AtlasMapData.MapMeta meta) ResolveTags(nint el)
++    private (string code, string map, string[] content, AtlasMapData.MapMeta meta, string? reward) ResolveTags(nint el)
+     {
+         string code = "", name = "";
+         var worldArea = Ptr(el + Poe2.AtlasNode.WorldArea);
+@@ -665,7 +678,149 @@ public sealed class Poe2Atlas
+         foreach (var bc in BadgeContentsNoLock(el))
+             if (!tags.Contains(bc)) tags.Add(bc);
+ 
+-        return (code, map, tags.Count == 0 ? NoTags : tags.ToArray(), meta);
++        // Hideout reward (Mageblood, Headhunter, …): the node stores a row pointer into the DatFk
++        // "HideoutRewards" table; the reward display name is an unaligned UTF-16 pointer in that row.
++        var reward = code == PlayerHideoutCode ? ReadHideoutReward(el) : null;
++
++        return (code, map, tags.Count == 0 ? NoTags : tags.ToArray(), meta, reward);
++    }
++
++    /// <summary>Read the hideout reward name for a live PlayerAtlasHideout node, or null when the node
++    /// carries no reward row / the table can't be found. The node-field offsets are first tried at the
++    /// pre-2026-09-05 layout (+0x3F8/+0x400) and, if that fails, re-discovered by scanning the node for a
++    /// DatFk file holder whose +0x08 name contains "HideoutRewards".</summary>
++    private string? ReadHideoutReward(nint el)
++    {
++        nint row, table;
++        if (_hideoutOffsetsDiscovered)
++        {
++            table = Ptr(el + _hideoutTableOff);
++            if (table == 0 || !IsHideoutTable(table)) return null;
++            row = Ptr(el + _hideoutRowOff);
++            if (row == 0) return null;
++        }
++        else if (!TryDiscoverHideoutPair(el, out row, out table))
++        {
++            return null;
++        }
++
++        if (FindRewardText(row, _hideoutRowTextOff, out var text)) return text;
++        // Row-layout fallback: only if the known unaligned pointer reads as garbage on a future build.
++        for (var off = 0; off <= 0x80; off += 2)
++        {
++            if (off == _hideoutRowTextOff) continue;
++            if (FindRewardText(row, off, out text))
++            {
++                _hideoutRowTextOff = off;
++                return text;
++            }
++        }
++        return null;
++    }
++
++    private bool IsHideoutTable(nint table)
++    {
++        if (table == 0 || !IsCanon(table) || _notHideoutTables.Contains(table)) return false;
++        if (table == _hideoutTable) return true;
++        var needle = Poe2.AtlasHideout.TableName;
++        string name = "";
++        var namePtr = Ptr(table + Poe2.AtlasHideout.TableNamePtr);
++        if (namePtr != 0) name = _reader.ReadStringUtf16(namePtr, 120);
++        if (name.Contains(needle, StringComparison.OrdinalIgnoreCase)) { _hideoutTable = table; return true; }
++        // Fallback: scan the object's first 0x40 bytes for a pointer to a matching string, or an inline name.
++        Span<byte> probe = stackalloc byte[0x40];
++        var got = _reader.TryReadBytes(table, probe);
++        for (var o = 0; got > 0 && o + 8 <= got; o += 8)
++        {
++            var p = (nint)BitConverter.ToInt64(probe[o..]);
++            if (!IsCanon(p)) continue;
++            var s = _reader.ReadStringUtf16(p, 120);
++            if (s.Contains(needle, StringComparison.OrdinalIgnoreCase)) { _hideoutTable = table; return true; }
++        }
++        if (got > 0)
++        {
++            var inline = _reader.ReadStringUtf16(table, 64);
++            if (inline.Contains(needle, StringComparison.OrdinalIgnoreCase)) { _hideoutTable = table; return true; }
++        }
++        // Cache only objects that clearly carry a non-empty name at the holder-name field.
++        if (name.Length > 0) _notHideoutTables.Add(table);
++        return false;
++    }
++
++    /// <summary>Diagnostics for the runtime hideout-reward offset discovery (surfaced in /api/atlas).</summary>
++    public int HideoutRowOffset => _hideoutRowOff;
++    public int HideoutTableOffset => _hideoutTableOff;
++    public int HideoutRowTextOffset => _hideoutRowTextOff;
++    public bool HideoutOffsetsDiscovered => _hideoutOffsetsDiscovered;
++    public bool HideoutTableFound => _hideoutTable != 0;
++
++    private bool TryDiscoverHideoutPair(nint el, out nint row, out nint table)
++    {
++        // 1) Known offsets (pre-2026-09-05 layout).
++        var t = Ptr(el + _hideoutTableOff);
++        if (t != 0 && IsHideoutTable(t))
++        {
++            var r = Ptr(el + _hideoutRowOff);
++            if (r != 0 && (FindRewardText(r, _hideoutRowTextOff, out _) || HasAnyRowText(r)))
++            {
++                _hideoutTable = t;
++                _hideoutOffsetsDiscovered = true;
++                row = r; table = t;
++                return true;
++            }
++        }
++
++        // 2) Scan the node struct for a DatFk file holder named "HideoutRewards"; the row pointer is an
++        //    adjacent qword (in the known layout it sits immediately before the table pointer).
++        const int start = Poe2.AtlasHideout.NodeScanStart;
++        const int end = Poe2.AtlasHideout.NodeScanEnd;
++        var buf = new byte[end - start];
++        if (_reader.TryReadBytes(el + start, buf) < buf.Length) { row = table = 0; return false; }
++        for (var o = 0; o + 8 <= buf.Length; o += 8)
++        {
++            var cand = (nint)BitConverter.ToInt64(buf, o);
++            if (!IsCanon(cand) || !IsHideoutTable(cand)) continue;
++            var tableOff = start + o;
++            foreach (var delta in new[] { -8, 8, -16, 16 })
++            {
++                var rowOff = tableOff + delta;
++                if (rowOff < start || rowOff + 8 > end) continue;
++                var candRow = Ptr(el + rowOff);
++                if (candRow == 0) continue;
++                if (!FindRewardText(candRow, _hideoutRowTextOff, out _) && !HasAnyRowText(candRow)) continue;
++                _hideoutTableOff = tableOff;
++                _hideoutRowOff = rowOff;
++                _hideoutTable = cand;
++                _hideoutOffsetsDiscovered = true;
++                row = candRow; table = cand;
++                return true;
++            }
++        }
++        row = table = 0;
++        return false;
++    }
++
++    private bool FindRewardText(nint row, int textOff, out string text)
++    {
++        text = "";
++        var p = Ptr(row + textOff);
++        if (p == 0) return false;
++        var s = _reader.ReadStringUtf16(p, 60).Trim();
++        if (s.Length is < 3 or > 60) return false;
++        foreach (var c in s) if (c < ' ') return false;
++        if (s.Contains('/') || s.Contains('\\') || s.Contains("Metadata", StringComparison.OrdinalIgnoreCase)) return false;
++        var hasLetter = false;
++        foreach (var c in s) if (char.IsLetter(c)) { hasLetter = true; break; }
++        if (!hasLetter) return false;
++        text = s;
++        return true;
++    }
++
++    private bool HasAnyRowText(nint row)
++    {
++        for (var off = 0; off <= 0x80; off += 2)
++            if (FindRewardText(row, off, out _)) return true;
++        return false;
+     }
+ 
+     /// <summary>Read a NUL/garbage-terminated ASCII run at <paramref name="addr"/> (stat ids are ASCII).</summary>
+diff --git a/src/POE2Radar.Core/Game/Poe2Offsets.cs b/src/POE2Radar.Core/Game/Poe2Offsets.cs
+index 1a22814..29113d5 100644
+--- a/src/POE2Radar.Core/Game/Poe2Offsets.cs
++++ b/src/POE2Radar.Core/Game/Poe2Offsets.cs
+@@ -671,6 +671,22 @@ public static class Poe2
+         public const int DataMapId   = 0x290;  // ✓ live 2026-09-05 — ptr chain → UTF-16 "MapXxx" (the ROLLED map). 2026-09-05: was 0x2A0.  // ptr chain → UTF-16 "MapXxx"
+     }
+ 
++    /// <summary>Hideout reward row + DatFk file holder on a live PlayerAtlasHideout node. The +0x3F8/+0x400
++    /// offsets are the pre-2026-09-05 layout (Kintaro fork) and are only the first guess: the node struct
++    /// shifted since, so <see cref="Poe2Atlas"/> re-discovers them at runtime by scanning the node for a
++    /// DatFk file holder whose +0x08 name contains "HideoutRewards". The file-holder name offset matches
++    /// <see cref="AreaInfo.FileName"/>; the reward display name sits at an unaligned pointer in the row.</summary>
++    public static class AtlasHideout
++    {
++        public const int RowPtr = 0x3F8;
++        public const int TablePtr = 0x400;
++        public const int TableNamePtr = 0x08;
++        public const int RowTextPtr = 0x1E;
++        public const int NodeScanStart = 0x300;
++        public const int NodeScanEnd = 0x800;
++        public const string TableName = "HideoutRewards";
++    }
++
+     /// <summary>Steam 27464856. Validated all 1,007 source/target pairs against the live node grids.</summary>
+     public static class AtlasGraph
+     {
+diff --git a/src/POE2Radar.Overlay/Assets/app.ico b/src/POE2Radar.Overlay/Assets/app.ico
+new file mode 100644
+index 0000000000000000000000000000000000000000..fea8ab19b7dbdaf8ff051a131af05de81b68a9c2
+GIT binary patch
+literal 66221
+zcmafaWmsF$5^bOqg1Z!VcXtWy#ogWA9fB7rTHL)j6nATJcXxN!$G!LO``$Z0l0BJo
+za&{&&vuCZ@2LONozyMHC0G|gj-~kc<aQ__P;QUX{_zD2nefiW7|4;4$0suf*0DzhK
+zfAXKt>xNJP0Ab<($*-T+`H=zufr0;%(f9!XFTVeb|8o!nNTUIOXb%7&^1Fg0A{;K<
+z=ZA>WQew)V@Bf(r3K079mFVWf2mpZWlok_F^~~f*l#SLkLkY_%e;z-YSz}vE%ue%+
+zyh77Bmif*OuN2&jmfvqcOt#Yne8OhcI<)<w|D{S5?YoFbY8138*r}b|<>>rK&~N;~
+zZ!e!}BtNRD)H_E5@b$WHqTOBJ*_Ws70kEp~7Zxzfj6U&g_LoJ|%8QWS6;&?e<)ljL
+zy5)Ximb+73<d<v_43;mb{C_;hM{ucmJABkE%zQ3Vb%=%&C-ejZTs<xho_1?4c*K>|
+z&hGI6sE+Z5p5ujAwYl4*)@yTYH_2OrGe&|L`Z9JiLjqbQaLXq<H$1;k%i-cswFs2$
+z1%+QWgxFtvb~BZ&SL~zCDx!R_QL*7Q12A*OYLX%HR9LgvGwE~LaJE@KPnJ4ZEdWB2
+zW@pkyq(zg>pX@|`HL3|?cR@-|sHC%C!Ce2)UerWSZ<PqQsM!&<O!$=s^R*u`e<WiL
+z9mZ~e&%v(F?+OSDK?CRBr8F+!oKmOa1loQacL+oSuw$711J@a{S}l6JWSvDz`aWF9
+zZuZVcZ?LX5cb^}?ES~;a^8BHuC*?&GNDCQ3O&V3^3<oIPWMO^x$!YU=H*TJXf#S)6
+z{RJA&jmKiBc<a7Xj6=b@y1!|HSbQ_;AGZkq9j6{)r)zzHPz+VG=dKn3i%c-j=Ta5m
+z3w{Kud0rHlNSMhY>6PLYQWI0DCg+}$TA#bgYZAm4tC%ty3N-j${u2Pq`$!=9U3>nx
+zd+Gm&!$1c^jsjw^hTL?EsifDEGDm>M1opQEng2N*vyhdV>+e4{RQ5CD%&?;N;Tfc+
+zQkg1`-YN7Hk_*<97EIgbX$vE@q(06+^``+S^1nPMQx0a$GD<XuyiBLfTzblkltcys
+z)sw=-l{#OB;<y}ux@yfSL_S;BJ1J+Fie)g202(ud?(-E|#`2rotNH4UjaP!I<B#2Y
+z_Wo?QaKcZA21tu5h*g0Mga0pX|DQm^`LEk=dI&rM0AG#&=l03TvbK5}m|<Ow_ks^^
+zbs3AX=u`^J5aPzdUyZwSg}<pImVzLoW?4eu64YsvX^WKj;KVWZ<#Lk^zmpWHQP7qS
+z2a=S>e}_XOkGZ)dbGJ3vIPtk?@wph-#2>PsgSByO80R_J@Ok@qPQB!*z1?$Q8r03w
+zN|^BZSVB>9Nyc#SyFF0rMw$+kegYU$5xos6D%V+<{G!jGVDfG4OiTVMlsJSkwdrdn
+zp80-%-iW-x4M1bmQ)V<s8IbIH3XhM=COo%KFy`hLmHG9J6mA{!9}2UqxB{k(p<A}Z
+z0Zy{@&T&?pkY~DVY7|!H^EUd#UgA`>2bYHP0iC|sz-Tv`c11xWZ$1(Y1U(cz^tNN5
+zyi0$wmn@bjA@5KM?VR;n=*oiNW9a4Mj=xh@!0kn~e~&UGDg}ij(nb~p+xB}PJ1&V<
+zSVa6Fne|BACa>Ogj9Tx0$M&Cm!xXWk`_sse->p6d*RnQCy4ey`3>27Z^-1wEm>U@+
+z_a2cU0uAfLK8M`e6%Zg?#3^k=r`Y3dw9Yvr=M%~lw0v3`acQU4=HDY!?K3hG_;eIb
+z+X73Y^fQ(6^m1j{ydkFFtg01pPlLWK+wL68(@Ow+OJGVu|Bc}V66gPlkdW7J%%fCx
+zl|b<INLjoP1<oqu4D=@bi}^tFXhJOk!uFu3i9sn17?Yoje^1j9mJtC4m$DfgS8;1~
+zC;=_FbDfXbtpak6j`fZ$CP>z_s`$ws<ysyySim&fQ5(_{qb`>2%uTQ~g7Gy>vzpZU
+zCy3LQM0S5Be-A(2!`-<c7o0Ix^Vbf>b<RVFT=xCI-be>UiDBfJvGeNj!o#0(FFrpE
+zMI4g=XmgRAV%Z53#|Y{ER;tFI(^vc2Bolq)4yj<f1E)M6VhAa-M=snC$0n4@xPF}@
+zF1{>qTwg)mX*s<fLjZ`i!k!VvXe}!haBr`&kTkMUJ3r<)5139bkBbieu?{^&YdpT$
+z*u^q5dYv~0ur_yz-l|>4a9C4eP08HNFz^}@qEi18g+e8932g<j*Ny)4l9UVn#iD6Y
+z(B($-opubGU8nS>DETick}9!81T2Vnk7t|JI3VL-17q++bp2@#;ehG&RU~@7efgm1
+z!DrDj*v2hlhb2XEm={%z$NP(bV}0=9R-mnYP>mb%{d4<kiI-tklYyNPj)UIW&9sk8
+z;S^!YL9;^Y(LS`c1OC-C8998Bs2pXpd2~%J5=s0R6KjiC$nla(`)jJoEH>JB&%}BT
+zNzDDP)n)}wk9_9-H^0{_FI#@vgIvQWN2JUlN|VB+-o|CQg@sc3ERkLE#0;*VGJ~ND
+zI>fyVLfzMyw*IJgjsF~~bH_Nh@ts&9+`{n-Rk^Ksy!!o#gxI17<gZugRI#wivi!i!
+z3ju~ZoihWCt(re}J?u%ww|v;ZXD^}eV}LwkY2SWDaZrLX2Nqdvm+bwd6DT0{_1vyu
+zs-Hur*}MX0^&hy#Ev{Ke3{T#-Npf{92nV$!9zjW(#Om^Zw+)ZW9oJ*-=}%DvH<ero
+zILl7AB--YWR3FLKJ63`jaqu3GcEwME92mDx6)<lR-n@7`qt&*N#i;_)aliIPNS@`@
+zxuzq#!bM-~E8A&LZ&{FKizc=1ESeQRWpW{DaGF+>(em+_T9ylw|Me7~#&GgeUbf%w
+z2lpRWWmAsfuKmBI$_~p?0FYS5Kbc@|h*gud>%(2nI}~@vJv^`fdAc5rTx)dt{KUwK
+zA;}z6E~^p!9kMnuRTNPAvgzwCD<0tSb`ju95Fy!>M3&R)V(_sp%@vvbL1sJ`dJ?eG
+z3?G0fY4eV}K;V6vf6f&6|4GfnpL*i|re+s!@7vG9C+vTzxiMAeN1-_8P(aCX+ii!1
+zxrMiPN(b}#xmZgCIWC6ZrL?G21g;W#Jho;qgvo7CKMvax3?W85F(lgk*ZfGX;2tre
+z2$EoEL^>^EdtF98HlMVYMxW<vz4GDkYM<ipQ0#(a*K5DIyE&dap^qD(62pt{5tjjY
+zOY7DXvxGZ_5PE#~OFF^1mtP&jQA?bBBQ)Nu9*hF`oQyNKLCZ&-&5!2>0my~Sm78FK
+zRS}3k%<iYHKc9D{Ev6OSbr9unw^sF;U<@){IzkW?^v?_KLC&G9!#9c!m7@d>^w|P)
+zO*C)eTVEFRb#T`|oZD(S8#-E&qJVW477+O3+Kxz$5k#g#a@*@@B1xU2=&6WNb1c>D
+z?DMPIX&<liy*kxjmQB2I6*4cQ=dKJIGHgUw@S-EJcYVW0?ho4x5vY-?RfYGibJ>R<
+zAZnx`=M9$`Y}@99-1osFASPht*dEkRXD`#&R2_H+y@^{_dH}jg&P&35-@yW7M<T7z
+z?V(6CU>-8Jg6t4Ph)1<p8WK&KL=+epgWmseW#a}Fp^?Ho2Az-LBgGIbo$tEwZjvp#
+z<1pIwHe8Jvh`sA@?*4~>@6s$ft2TlN?NkVCDc;^LR#yjJTJ8R$v&cO-2wObYZ_9<U
+zA*xZnOBsho*oxLL-b+!p6G1IMYsE{j?*M)2P0njMqba7!q=Ye!<C+)PRW0%P4QK9-
+z<9V+DJpvFmT*Seb;25$RXo7u5N^wAdDMr@FOjbruk#ty?O9VBG75ygCIX58RJA9ll
+zOFWe4)o-UiI@OW#D{Ai*Y<r%OTwBbNz4<A&;~?4(MPkzpQsMM`cyVV9fAIOJj~2C=
+zhPfDP#=3sWgYiC8fNQ3y+qWMgVm~wZgJo4(*)Ghe6pYDpChCZfx8q`VpmQZ)895F?
+zk&fGdsR5qv<&xG*MokM%45Sfg%+L;=M2yGV`HX<4e+9qhIj?$)P79dHxm_bd(0QPS
+zo<ea5!qONK5)@zyp#waLifcoyIO|jiG-r@Shywa&N<lwOy-@L??qGG((U`_Vl)-nr
+z112i7ng>S?R=$c(2RpC_spw*mzfWoHHsbq4T7vCt&3Q@MfTeoE7@E<HNyL#P@=8V#
+zT<mh~+;I`{6^h@V57iLHvbLv~s;?u<z!lY}m;D5&;S%(VP!w8l8SE72t`P;mJ+Im7
+zmay$Z9L6zFD>j4?3~%zt&NicFv<5-1J8v_0NHa5sxZ6Gv|5JyNeY;iC&O?V}W-nVD
+z!M>AS^MlpMs53k!R_Tv8mC8A4br~r%bcd!z+GHcMmTI{WlEa^h82KEO3Uy1qs58sZ
+ziJNgmg@e#>{w1R^Trtic4@@;lx-rVV9s!p~as1y8U{kOAgoujr2Bo+-ttuIvw$AE*
+zclg7RMZNZ8Qm-wfi=dh7N<4{N9FT>Q4kJ5~mg;7Q+{Gt8P*-K(Zaw-PXhv0Uhi<GP
+z0}VRPjLw@c5VPN|ApEr*oL;`Tv_DN}91b&Yc@k9Xk|2OofAu{=1fP}#w^>aok|}i<
+zT<Fmxp|xk<I2kKxpZS&~lg8Hb$Kl~|Tfow)^~!uZgCPz+OI1?}0i1He<YN@VGRl)k
+z*PN-}p9U(V!bh`sysus@S7h+t?4nZ2TD08#34eO#3h4dyjNRq^OkJXA=k!W5a0&{x
+zu`^K#kyWv6L$r#LRneW+5a-zJ7G^YLK-)*DbXr3ySA`ZL*U~bZI^W5bOmDxRri^<%
+z1Ux;mPrp(L`CI}@KK=}>A=^1k{Yap%4$Kiv9bUADQG$c*U2E+&BVP?&7DuH`9b(7(
+zB@yCiih&vSi@KPPt?&7#qRWJ6zyVFh^=U{rgy&8&$GN{_^j-+pWLDOIs|h)9a)5Q}
+zSWdmw#Y-3CZuiAcrdbqNS-XbhUlaugsf%xtju`yxpMO&?1`ki%`@D<j`_h7`5DVKG
+z<`cj+Jlqq9IyQ!;*9r!R_zAhUMMje)T@>`jo7$jHc`JrDHep5dev3YHpGqc~zT-&P
+zqi{}?ygYf4PQi-U$Cg@HIGnd$z55jh937=1rz>I3l52g_CP@Aab1&>935~ECB`{mD
+z2C`|mp8$!n7Q>-*t)1=mLUs3^_98c_ppdMmCmQCy6xKnlk{r8BZ2irXZM{8SI{*{>
+zxPxA*8*6!wPZ|sd>6#~1#~pXgpV<fu_U=MDl@_NeJgImz`Aio#+$Klk*<_`2uvBs8
+zV^TIgO_xa(rN*dg)J9DiT2JCAds{IviB*;Na(}C`dQc)ZO@#@SaIuF9@lK%b-pDKH
+znyE?kwT10|7tpD>7DaiceK2w?+Gjkz(sRb5C`qAg#?5_tw4+jzo8)byaNuuCPr$g7
+zh)?I2%-p)r<vw@bLU+snSA-QS6I?{yg!n3Yi#2%?_#m4`pEK|{Z?W@NHR|}PYNNKb
+zQKbVwXdmy{%Xp;jsuCcBG62qbz<=h?N|zTQqqGzjwlIc&Wh|Gvs7CnrP}1qta}cT?
+z!607c*1~Zv#=mJ&##oQ<$0a<%@pO@FS43<u#U*o3TnF!fbGbbJZLLIdQreK8zaue<
+zSny7k{_Wr-PwXJZZ6e2Ps)b*LNq&EVBxgA~W;HkISlB!y++OnMjG6JZT15Bsu)nK3
+za8lq`$VBBvmpq$Vxhbmc3QXc#!K2~BMsFH{w~)?2v}~69&My=qDDB=#qEz0*+174K
+z@@F%1BvrEAw|08nzG`iJAevy;rd6`-v`Rhad9);Ij!r?_LMU6zPA=VXY4PZ2^?dIj
+zWFI>0-uIO`4$ZB2Nw>x3X@jY2xrv8Zh7Wsi^YX6Aci`rYX?v9<e1`kMKwn`1))<9x
+zk=@T}{|-C*ORHl=*hV_?qp`MM_wI-1Y2y`9*wtt-K5_0RSp0t?%l}X`%>ON4G$5bC
+zKgkup|CKKT>0a@=l72%%Yj3eU9{1D7+EyNBvY-SC@Q)VbdVEGWNNHLc)z_dzVOma7
+z*ndR(ajHesspZb`a1a{IoZ&30v`w_DP<%LGv1F5QAen64q*0}NqrP5SJ>NrnLEDYw
+zMAdzQ9ChjK?8=f?b;*l|Z-52zs<)JcqyR}jo!rX+G6~d=Snt5rz4natjV=S{!+3pH
+z2Lg=ftc%w=?z;0z^)FTQzW#?K|9V312X6+zRrqKm2=kCFes5%aLh=6|+U338YXVo9
+zem;g8RoYo6#x~(46UiyQ-i{Q`eMkUn)FJoP5k?iM-I34VGO~kuUP8auY0;rKTK{72
+zslw=$A9~#udf^f#j?Y&7#Sl+-Z(OTdt?2J%zWoFfbWMt@!AvZIQxkIXXYFmQsuR)2
+zqIi5|aMjJOG8rU8qA&eu{3PUlH&NaFbHF&J7AV(QVQ_D^N{Lsmp{SU}b4`eXy%|Qi
+zuYq+L9~jc&rgPz6yx3;{Fmez}F<97n4cS!MF;I0QVb6dQ(g^)S#M}i)BaP<<P6CpM
+z3>V!vv=(L*%s`Qt);XPI`4>2!t?sc2`3mr>2893y$CkScoDSp9*V-Rk-td})n7!^L
+zBOB*am3fTqDZRD|t=!<|NnZhJW2Aiuy*EEafRJ(+Ml(=&;)m|=8U4iMpkbW~NO+KO
+z475#R&sp`2MT!1%$x)=qMNWy<=4#UY&6*Fif!l<lHJeJYpobo<5K2=53eYw^7{jxO
+zP_+zi>nT@74&P)4n8%L-nL!yrEc{I3Nm#rlHZhi;f!LIwx{9j-S&8mEK)A-n{CjYM
+z|7Nhk{Y*>P>qjhHEPh^t`N<b$>ZwvWoeAX7kWtzM?B1UKLQlW9$Bwr}a+1o?{1Xn_
+zbZ+e*B3RK#pkz3ZbPd)w^MCd$B9mOg+7$_M2BHh)3V6z^NyroMmg*yae8%F>2%68j
+z8<!g`z7b$%b9=Kl=GG0IH*uZRYg&v}$ck~7jS!Qsy7J+Ovb({~SO#JM%TPM&Kg%WR
+z2_qpOii}7)X}wlFqz${i26p+PI4_^5uNhoMvHd!2dXs&?((kbdxy};?Vd7ZAn2uN{
+zB<ek6jtVodYOk>a&a&}#BGjB3>1uP@<FVQFwVR|XO7oMp$<E(1N=LBfNp4E9W&x}W
+z1vp951pg1}qu*PpZ_weixNF5xZWA23GA(K&uIY7=2#`w~FUAW1<);TK|2;*6_7Bcu
+ziDdoasL!A&+wzpZc+L42^zZpac9A{!M?B8FD80YLu1MV=bs0Id0y>vcUDO|LgjW8A
+zxZlD|CI3tl5{YtISFn*3*6=nedk-_+B_|AHtjqkW!FVQEELDy)T!YqT%IdK`D@0nP
+z24O~-O1P8N^SD;Z@bZOJEueHFE4T7ILFzjQO+VBw|6crJCnCcts$*%uA7{m3#KFyw
+zSlM)a#ESI8?bk+4+Wo+drX5zH$<8mwUH9HQyhuu_hyZW6#D4g5B}_PC%vL3;%26J(
+z>XnFSk&(vJdk{^pd|v}&=9kJ;5w9YZmYzTq*=nTt%6U`haH%ST9x*$MLIT|bk1pt~
+zm)Tf>=$Nbu)uqftZQL#Rka!d$l8nBSGY<%*b#kIpPwupTXjLmx>^$d?8^KCrGccP>
+zX2SGsC}<hQpQbisu=2uPx?<*x{CBYouX!xwkMs>3AqV|?pdp<aHgp}bTvH4vA`Dsy
+zlbQ(8`8w!DIgQa(f~}WDR;lK2oR(s37@58b4U&0X=MZC3Tm{M~iJ3pT7ZQDcxpMg{
+zXHTM;rvk_4KGo$1btH|{UZy~d7{{-Y@Am|k?2KL!>;=0P4Er#2VGv!lU{AR%jsPCn
+zm$GQq_h90bXRa&`iB<R+O8WjBGaDxmjlgDak55*w^?dF}#j`~DbmVm2MYV^lzkvv;
+zjm>nqRLei`TT(!Q#glIB77ZHTw!Ml`HBU;rnup<cK0ho9$~M}PI1{|S2G`LlJxB_S
+zvZ$I!(3$1w+-uZ{o~g<?l5X(A&|c;;oAZp@^)X0E^tLAWolq(+uD!Zna=i$cL_%a)
+zDBts|h#h`P`Vop!I`Y_U`Hq)VL%5mx&mo5cgzOI-D$J!IMHFH`q8VFae&in#m~ek}
+zV|P!Z|JD?6W=;ECI1n@8Qwcti30?=G61G=kgSegeNvBf$URd!xOCU%*cWK~pa3g!*
+zU_r(Wl#!&a>Dyl+Lf`$Lxe!@v%%EoMZ%)Z_+=CRQun@eyeu)le`3tH=&s7Frm=u5w
+z-vF)ZeUz}Q8RA@c81AR!Ok~F;{-+TE0mzSz_qx3u0jwezI{u&Qfcpgk_azdx7m?Sn
+zv8!0o(jZX0YIbb7vS~)BA+2g%UkptpE7SB<D5ns&C_<M|r=kk3O>H}{-#Fd~I<f!e
+z`Kz#7vefWQF2=le61elMkK7{mCj3I@g#4oKs2<hfWm4Sxd4Ag~xQX8}=t6*Vbbaj`
+zQhQ$@CjXT#lc)_>yp|B?7t>_Bck)ssETg~&WGb?dd_pm>;2)xch`IBjb<vLUK^icH
+zZBvyD?ASAWLlT*_!UjzOmPN*O3;)CJUZqSU=&3jy(p8THqIzl)bo{yTa^~T3X>uVB
+z*E1w^<+lF5Rec>Y5m)1*(H-PrJ-@L&gnkg-{J87U?7EFVCWDzq_kFb<8T0Y+sU1FQ
+zkhrhAh$#CIgV#9QU%irAmGU48b*}(Uuhf=Mjh;v16`)3qw(sIOz$kb-h>N_g(F@me
+zGeoxT{qgxb7p_x@e3%3wix>j#OS=9|UJ^UBeUMJPE8<mPbP0M!8Js;cnOE!gjX+^=
+z+LJCU#3i7q9fH8$OgZB&`LT&zp46r~lY+c{(9B84=|%l;PQ~QrC?BWz8dL{gQMimY
+zfVJm_FsA+6DXp@E+{su<<pi!$Hw;A5Jz<8L9S-puh0#tOF3DBjz7tCA8agIg&Zr0)
+z+|PczNZm_G)2iJwdvZ9852CfjFQ`!4)<)N>xcbYc$A8Vl0hQ8rZ^r!^YQ(6hzd!M5
+zGav@(!A)6s*Fai5I{({~(Ye1U7Rlz7DCYaUBery-g07vRwc01z{tl;?=HfG7zR2A(
+z$Wp9-(H~yam%#;`>ghrWJP2~9sro+LGQ~bX$wF(;&3=sX$Zno-TbLr*RV{3A5O<De
+z_%I%L;phI#N9a|p^O{JgS0#bXg39xFCZpNL0UFKo)u7~QHWBRtNu)qGgcz*4g9#T;
+zIX?IqOCq6pBmT(?EHg#_-dR(4S%jtJ@LLY~au#8k?{Ld!JK`s7zU-w^Ui~@S+6rhM
+zF8ELn{afeZ5!RPOwAH&vPNf)kb88~nzSYPR!Jz0{IcN}Y#Oi!PIE-B^g}!50j#xe$
+zV?TQ^!X!)_jDjbg<?LccTkHKvDVHcrc&z``1Ro@hj^?(?Ff!sqkM5S{2+FHqDXr*_
+zQFU>T7kuc4K)GMQc|Ko+c|OmGuHNBNJyCTk9aIbQ#o{bU^Q|bJ&C-~19-Q{yd@mxL
+zPP3x&v&n*Z2`Uh;S|?2=fLi+=h%)YomYP}S+v7zvp;LnxaOQ1Gb%8x>a)0Sj%Xbd4
+z+vuap`L)UR;YnaTV)J0?Inzl`emNk@=KJch^Ou1S#m7H%sc++~5E*V7Y&fPZrJ}Lv
+z(;1>Dh&<oSIoi&`1l%yF3My)W2IbnQwJR%@{P}w1)xTo`4$1hLCI6W~aOH<L-l5G+
+zkz1NN!zH_jF4F?Czh(u>d%aH5=Xfjs^tx$dUO6}2=i2~jlq2O2l7dNB`9bW0VMzq_
+z?9kP-AysM`dG?K}AbLOS?C>h}%jf5xE%=;KJvUQX>Qe3p_P9fFBy3t@DET@J#a&OB
+z|5+2-P80~cjQ<H3P<#&?qHHQSk53xXFZMr<Afp-uV4*kuJ6o6K<=Wxb!(qhWAWalE
+zNOO)qUfk;4W3t$U4*L~1tWH%}U;p^!Byy06I}XD<VvsSuZD(%R{j}KYx$va_2?9s-
+zY!^1YL{aIG?h>16R|J@_9L+xLHZ9inEF!}U{do)fjmXO{+DzGEP>ghc$|x6WVD-uj
+zRnDwWLW9k%1j#i>*7W8{1&H*rMZ5|96`2alP6%HFE3plPp-DmoJX&4JVo^Z3&R>D7
+zvm=POY#g|Iym!t7Cl=qmH1bd-4cVXg?(?s|YEuOS-}*h!%U`v&{WJ=5-EVDkIEzvq
+zG#D0cCcZ0jV*wULlu%wR*gMiROc7J`-dJVx$69expZW;&JjYa-EZDaR#(yvDrNR^h
+zB4=1Xj9R`n;!&?YLEGZb@L#pxTq(OhR|xhzi)@!kgENP2WLnjiyWs>z>#13k#C-Qy
+zw<fWcvBz7C#c0J)rV07t(mNHn*@L_MQS>Tv>0AyazU29$p#A)pckR_)Wv^NWmRHuc
+zP%JpuM={#GXFF%6#_x>TUH**zz4oanZO<}P&k8}E-onJFs_~zmQKNP`k&Lk|a#J@b
+zM$j|Xll*S@YSgX%N6T(dH*ZArAR60*Ts*hsg9&%<ykQPVM*^g+CvYFx;S%eS?i2KR
+zYARsl@CLBG?}})%BJ-3s`$yBM)I#JDqE#2#4k&3)*5dq4FU{>(gAnAks2=U<i{NM#
+zNso~QU6DNg6f90XVb;1yT%z(h@z*;%scJonEQYr8A?q<So63YvVZ1f_QFT59pyik@
+zhlJvzk-bivR-^HpiS)w9LL(e!ERYi+zqL*JV2*)&^gy0q8;kkGi)$S6x0`_KNfc$k
+z4lye*k}1YSn_=Oq-hA$O#JDo&ADrE&s%o0&H{saW&ZRG|ZEM__|2!am&GA7qQlVwX
+z$)hcsFd3!G2ltFYWrY14U~H03H%{#TR_8P@ncx#hj{yrE4&+2MTCw}jc?Fg~+uEgP
+z;N>U{>YP^j;lv6G3bH+R{|0{jMQ88^%B#2#P4kr&8^cxhsvx4%%EV4U6JU$U&Ja&-
+zz4CrRdHZrsP8nP4bXupqg~o~s^_SQYk{MT}8da|afwv>CF_he%;!MJ(*H#HgB5vk=
+z>;jOCMbLx|XMcI9*xy4RI!-<b*yu3-4oib>a|ZJ6*gm!;<L%U$NQtCkOpw!aZmeMW
+zD+irCmRF~xN*PiEtydW@Cy%D6OU^LS-01r;=v{Hf5eH3@kR2pnF39zk{Je)QWcuO%
+z^*rKV?c1bia0s#oV#j{=LEY22-2&AF1=fk|o*VfM8~*jTlZ0yVa9?1g)qK`G*irnS
+zu}||;KEXvfL;?q%!_AJmpYQ3YOZ83xOfioq3Kr7SYJ4E9Y(~@Xjk<@GCF6;T{VD@i
+zr3!lh4H$!NZD#DjoMmD}sB5}rUfYJ=u-8`Ky?Tj!C1!YW#DuAnk1>Z&K=EX|D3uxF
+z7V+GBsP9R6!w<`ntAbn!-h}<5B=J1Q0a%9NA5W2Z0RoB?XbZA?Z66Ye-oWvbZ*7*t
+ztc|4Q*7#4Xb$rPXIt)*10@83wlf0?zfAofPP;$)66)U;A+CN{X(lQaf^f)i?4~-E|
+z)kc0*2yr~SM_jTkGp&4EGQ4#`A_3bqF3%kv!>b5GtzHiiRx{sMC_N;mex%k0e46dW
+z;mIZA<7@GI(nz_UKJx#EwGjT)3;&n3D7SK2|Ll$T{g1Vn%kYXfmGnCh@@ju5FRv)C
+zJ~oNXu0M!pPl)dZn~^~GBAEb<YkTTydjiSu@oH<$Q|Ef1p$qqxMM>wShz&zD7en0^
+zZS<nu7h=CU&~GzO<7k1{S|!NtR%bNSG~Cn{u3|^u$PCmp6eoUolcO403`LjwGZ~n_
+z`#-(-1!$yfUT3&2h~$#!54>~*rZk=3D1BMH_14P(G`u{9uR}S0ukRVKFHD3?==^xt
+zj?>NhhxG@(GP>G0wAzF%uzygA%$h@i+-MJYscR5^v(Q<k7X?Aufx!G5W>83(-tO%!
+z2z0bODm<0AEE*9&jAld<Nya;-U8h`)U&WC9bm6qK$`$0*tkP@2SdN8VARJg@NP_d!
+zH@$x}@xy*ufTA$BMYmYZK&Dq=CY}5}bjp=So;DPFSBz8WH*{1%U@ku&n}(pzZGExY
+zyLA(uJ=;P9JWH-@I}w8Y%V5gUiD1$<>N?M7OWo?xVe&|Dys{L@R-=rthoXK3u~u{=
+zmdTG~nWf&zW*WP-l7gCnCG3y)p8e^oH~=DJH~6Lm%dsB(awlx{+_qBnxaZNJVSRNv
+zIx~$!mVA!_JU#hZ2O<X8801{F+Q@DLNx)f){=|ehxHk#{4~vS&H%zb4t4sU_1mhNg
+zkO_vKFCOj$%|{_I$G+SiuMyR62%rd!uF0xG&5ZMu9!l6&X7FTGX<fu6z6+|c-G>H8
+zmWkM^726*-19tY#u?(Kq0?G8`)Qvu`ZfXsKHZ6$A(I38+Bj+cAi}s9?E<-t29mFv0
+zxZ5hA-vbh;oKfA{;Ddr|@%Eo+-i|;uoPIn4$%AO15J1-8!!>hc7S)D9GYETEllv`r
+zK{Gw>&uPnh&f#glB*7I|MW<TT6F&W!_sz|Y&O^)?{u3&Q`pERw`OsZ-i5uGH=MufQ
+zBaRw1X-KzxvP@tiP#6xZOiXTAYb4dKOID@MY&0YtmT=UT+Jp)MCUCRzA+7$MUcDMz
+zjSgr-{&jLK(>4(TM;P<gn<7MSm!7T3e`9Q0IVEE?G#1l}K}vytDIsw+NEt5@Xw@W@
+zVk72)C|80g9UMvKYJ{^zlYb34eIr6sNR$hGeb{64TI;m!9b;MsS}kqUN|NC+4f)|1
+zOpUEb6f;zOk6m$7@~&0leyngnFM#WjEFWm-I+XG5?|af|^SK{Jh0N5UIHu;?j~+@E
+zZ%>SX8w|kJHvg3JSG+$ELGg7ZJM*}%{=htnDdhoFb9})x=6*avl6o6OMVW+T-mPAI
+zX}_fyvc17irb7-t%}!&TIAwgSo&V$7L?bXpBo_j<7clc>U^>XWgZ@Wkk-D|X4t!9I
+z3Hbi+`TA!~3Y^F$EvFBx1y-VFcP)4Em7aasITwHcMqcvYTK*G|F-Ad4W{UrZ9g#W=
+zuD4jrl(CC|9iPT&QP!(z>6x~_L<;moE763Z2pm@EB*CFRRxd~gmVq(-B7AFQWo+^D
+zpu_(Xcz&Touo8U1Q1XJv698XSlX`FPRlJLCY`<hnPe|@V*UT3_bf-i8?!jaDnYA80
+zjEx_AD?K;B7%faK?^Bcx)dIP`*?(t09g=VHwSBc4sfa&cVFa!g;tCBCFYFOL<KOwZ
+z?7<@o?@-*GdyUPtH+-atZAr|TtM|O{qsa3SpABl*uYEYyRMBTaoO*LXM;x+_z|rwF
+zPqG3e7yT)cdLT(eFQ+o?tDJpF+XhN2-n6$iHW)=Skr?dw*N0}iAl~o>W4)hJdxCJ#
+zby-TNKI)Xl!43y9H$3c$k~1${BHll6GOBP1$^@r*+uAn4FhAbY3DpL@e?TtRQC*Dq
+zuiTlilz2mP;N&wVr#vqWWWzNa0Dsh@Qh2!dorejRf_u9oQr;6i!&30Y#Wvyhd24Ps
+zJdP-HV~pVo<0pccO#xacCeEg^R8q2Le5sU9u_;{zd;%r9m@oFR(HFL~h|-`MGq~R*
+z<w;!K;Psad1wVvC>plwZc(h^|N#Gybf~Qp@DFl!km4aK<j0AEVv*Vo`G5J}V$>%@H
+zl7$3<i-%+WD>ttd$4nlJo_|g1)FNl@Z6NbXw_=ci^E$S|Y$R4U?fKR4G`8jV<0$&J
+z-H{DCkE18nYME__`Rx99yaa(Yi*sr1<?s2D<jJ8+gM~h1=J<#lrC#G%D7k_m6!q7~
+z!&)bB(&D1+<cH%A<j*PHT`Nf?jKEE^J3wV0zGpa>ZV+7vI2)&}HKrD-lT@iIFU;M$
+zkAx9iFLc6IvkzX!1qe@<lCh?7K*XUC7YYM|su@69zf&|})vZ<SyFXdD7>)yiVYx6v
+zXZWlcDrMNVKnz!_W4!0!`iPrqjDe0kB~?yI&u6IV8`SwKLFAR)>J~x=Pw;X<K*&);
+z{1QEBBQyxe6)-E}uKqWYGf3{T$Vj;1XC*H$FupU6+58Qc(G3<t`Ue+(Fe64D%<joc
+z_68&Tm)9{B@PUE}di15K!$a2M#SmSLir=k+vZ8#Exm+N|qB}eZF;`>qbhe#mADJ$X
+zu4Lk+s~fnvU3gFKn+e))Ok0dE-VBYn>x<;l1yk5kSzV1b7uBr7&ZzE@+0oG`9g~f+
+zz7JaN-b9T#uR;&{3zhOAcr&^rTpg)fc=o0>heijAwOj`K>l@Lq4SNQ@K0$rbKYx;&
+zm$idPU*~X43!XF69g`;t;Ka9|>%R1JjL&;#>k5Az-w9MPY_EmgzV^*2lVvjb*8Ggv
+z5G!!;y?F$m=J1oSyzt~Qx$xzB-esc?c$ipp--cOztJ0Eqqx72EuJXt-3AjV4(<}Lf
+zZiz}J<*D|~p5#(Oc6>SF=16NINJAJGVvw|+#}oyHNliHs1{jG*7R;amBsm&w2P3dr
+z36tsS5``uC-<UgRa7}q%;)zMV$J)4mUG*5U=X9V;5DO;9O5((9c|ccbw`%H5O#vBB
+z_7dAp!^bnq*TXk}m49(lg5ou&EY6tLcb^RAgQBG`p~Gv=I5`p4#D2?Im=7^755-mb
+zX~@{N{rg+}2Hj&AG~Tz---NoLr?<Vn!o|W<ETs)Qj82W55NpJ3)BMsG%yo|ThzpmN
+z1pBKoD6s&CghIKcU1IiVQd_@R&ms3qj(|hU&q{~pl;#<c`|8x2jzBkJ&mcp{&vu%$
+zU(1EyBDV-~9I<bXrTzTV%_d}_LdNQ?{`JfKl>a3j6i<%L{r=N*<&IpeO@2xbp0e+4
+z{SCWzii4kjaI+E4x4<?b`sTNlU@HAT7_4F5k|;V`mtrzCD3Yj7B_SLsawHRvxAvSD
+zD<hBN1g5Ot5~#POD&fMBDmjh>*qW6j|7wG$BZx&=`A#M~Y#tJE9DLE88lw>TB8X>J
+zXh`V$xK<-PpN9?=LTsuD_hg%X)LZGI|3UCqx{7QYS$&vfod*dPJYG}D_S4az3yQ_T
+z4*bZQXK&E4+y0x&_AQK(Ds8nb{NK?UhNPrax;$1K!OrJSo6XgqWV5N|yZ5I<csSjZ
+zsqUqWy@9IVe>;sML87}W!;twgl6zZ%FIUqr&QvBNd3THdDAQXXGYRxHY9P8yFxVfo
+z^?#hSVYi%|SbSU06bJTbypL!Zn>;R;3@xy1UBpuSKrp`?a%b}&nERn1pVyf0{>oh+
+zj_hJ;m8KHMFE@MC{47iva`ECRB7FK3-{9yqIZJMk1aS}&2!)mrRy5CpT?QltObomf
+z*PbR2_7*Rrs-&+&-;}giNAIo2IT+U!Mm$G;Ox&!xukbx}zifmhCBP8Av*fg$RHI^b
+zdP@$2`B&c{`urrTOgIAq-Kn<rM1>BnKJI|<OcRsz8sEQs{oL3Azupb-_b0~Gj*c<G
+z=7fQeZfns-Yz`#<-2;$(InI$r1FIS$im`aMVjsvd2~)>d{mE=f#Q`_$@~0xNChF{-
+zuTZAp-$dxZuIFx}8_>HfEKE4B*j?<Nw|(&RGt{KmRJFk=+MGAvh!iIH?x|47%`mf4
+zx9r7CIIi>^aJy0toqh=rk;F#P4_lo?0frvHxF%6rRTk24MaCH0CJ-l6#-bNqdnZ+{
+zoyi&nq8x%y(?(2UL@;4A`s8ia&YRNzt^zbmJ~}z2()ObA%+9?6r2b8ya-sibdOSSX
+zZ@I`b3*)qS`unmWfyTvh_a`wua}U}7fb#rh|DpLJk3xMJ*5D<P#g+VT8PdmnQ_ABb
+zS^CArVhpwxuM=&tdOUkZDG0UUd=K9&{U=r$eJl6w>;tKtz!$NoW)L@v#(CQ%|G}2q
+zw@JjHMrgWB4C*h+xzfM}JvD54I);pANl2QkoJ{~PqB+=g9DdR=eRjk7#*{zw&rde6
+zGD%XmyVDTvBwU`rfiEn!B?$$n_@S*ORFLiu?E|*WJemeAV}4?AsWPR0`E6BcD;WRp
+z=js_rXO_Q=mSv5oqP6R22abDd3UqD>9hWji*m!+~3V7`#p|wbVed-eu@$zzI6gJ~m
+zW&ZmX_nNenW+wPLE^^-GlOP;?O+GSWXaDwR`+EzxjB&bbKEg(Ay9iFYGHMiCs{C{4
+z>Nf|c<b_)EYaVWDdYdAVTmUw{jA-(Ms_}re4b*a2Z2_%E8cZ%?=2C@Kf&sMj0Bs+m
+zh3`NTy=+gk9H{U}z<nl#$LpLVDdWC_^JhBW%BQuAji{vHkE_2PEoU42{V*F`gH3{L
+z64SNR6qXGPP47cI*`s!S5xA9qx}o)HRR_(Ie$dtZwcpnQ{ys>^C5KL%XM150)<^j=
+zjvQ74q^WU=_&!}0d<6eJ0f`e%DHKxL4z|HPR64J$-8H?k>)k!u6aRe<+u~_PXXqOZ
+zZGJMidYvWqtDxUOi0_`xhA3Q5%cn&yJDuK7uql}dqNl$*e6#Pe2qF@~V|mOz8~wOs
+zNjUGNK>4OBh%Egh21Ipib-LLu78AqU!G?eh&&Wi8Q1mVcJUH-}(J!keVp`CB@ATP#
+zyZoZAkd-$N)#xG=C#1HQ!jxP#i^gw&R!Q!A7VGr>NS2XS(Vs~t>HFwG^)!x6StGE`
+z(6phmKP4)AXy;Qp1QC;lzG<<FFU1TkpzKUo&QgJ)9S!u2heVg~)87c?aXd1V0;X0X
+z@(I{XGI-{*U#)(Eheb?5Z*R)lL1n*Jr_)BRpPpJs1XhkCsaQU85gG^v@2Zh;?G=9=
+zx)>(7g!sZ>39e#N_U?VKp0*O{`YliI97>++sig98z}k8l(}zFNrdC&RVa9MnhWE2*
+zevqN0QabrLTgu~aqOfUM<wgytU13A!aX8t*W{`XCB-&ixkR}#*-F{V9$OL^XJIrVu
+zIUc4_Hm#}@*JbAViA=Nmo+O&Q?j2B}<jp*Jk2tS%nE5}dCMuYGy}N&y)~24}zIG|O
+zSd))5X`jZCl3pEC46KL5GIfeCT+&oj<l;}+_AP(m^c&k7jW3(~zLYs~@KDqP4!xX(
+zW#uc;+px!_t%TF)`dH|PeY|-8LQ3ZO`j5i?X-1sZE&7^*67eZCft}a!r6ZdE`4P=2
+zX|rSJfjNyoxyu{so9TjhX_}r-#CWE5#(N#skymLDM1uBQTF<$6i=&hy;g@+TByiF%
+zb$Gn6!#pF~%-dPvN5QS5L}H5fStO0S&%OG<$nWU`;qM6wexaKk0pM)G?mUZh-&1%h
+znhB1d%cO;7Ez8>}0UilNf>Xj5tKlE(LZmWK(GMRy#Lv2pN99Txe@NN1dePZ{Oov5X
+zpG;wtXgtoS4BHqmOL1ZO9?t5j3K#fU$gV#^O>KiVgwM53miiEMKV<viZxk*}kC~-I
+zQG$m*-Wjv#s*EpF*X6dBxvpPZ(0yNjnswgh0S$BnuY}<F(^eF&1Xju<1sjJ53!HYX
+zOyl!3iqY3LN2xsKIM|VeLgf=HE7Ghk2L~hR#*v#%ahhWxu*V{`!6lIun6Llj54TWL
+zzsal_Z$0%Vi}O;&B?jCe(tkX{SShRCVll!%YkF<*EHe=lb^75I%;<R0t`1frGv!Hh
+z&*G4wa_sxxa?`PWx|gNeLEBN|?XJ|8#<~o*Pl}~KCt^?5gVhcc2luRw;spKu&1Q0N
+zUbJIi)e^kL#FoRdjBaI>xn89>)VF2H97)7on%8Uj*??!V@79enCc@^<nl_qgJPJPh
+zI4yuqA#Ma^qZEHoy@~X1NTHC?TP@5jx$GFyYllu$yn%*nfz{N2!>YM$hiuaHoB>Mc
+zExkj}zGp*Ad6`pRsKZZ|yOFXi=@W6+c+rVXX<x!ZrYi~r*)>sj?%7G5wTMX{XYetj
+z0fj;kui53pm{Y_e3#}k+<0YZA7D_ZE9eJ6+xtDYfUv0F!wy*9uBB}dxR)5r_csdat
+zd7X4uD_Si8HndSr*<7$?Vqhy_6~{JXVm~3}{QLpL*2{1HC${ZSo+z%4EW;CbTa2po
+zzYW!mhQEnfqb8|;U{*8+-rk1CnAk4%Y&3*!%Xi5rSJYkin~d+?WpUI{itNLGLdV0*
+zOs%h-(b?FVvUhuP&_(@V)T~4{Q+N3p-*X`O740DeDbTXxl3vN{=W4PBx}05!fXir*
+z1zbGR+*hnfVct^a`Q&PONSU4FL7=+=8Jkx61iv`9N7V$LJS;mj3Fc>*9AyfIS~bqk
+z({fGDQ;BPc8~HiFgM9kuC`>73-7k_GviY`krx?-cBZy_&RgIpggvfs_E0}u=r3t)9
+z(_-e!e5;@CZqTVvNS^&`i<LG~ASp3LMn+6Nm8RmVKsbaOf>38eJBfqMdT_5NtxJQR
+ziv7$#9i11DS_KayYOL1<|7Z4nBI`@#Uwtpk%7O`#g3@Y12OqvEo+s8%pfq_@Ry!J-
+z)v+r+Z5>=&8WglnQc>9XxrOLJPbz~PxFKoTcz-IgJ?+xcp^?Cz0y~j?oW<HwxQBky
+zWp#Z%1U*QJXv3gv4W(r8d>G6x>?t^vHe*QN@&<D_ichAcuRk~CN(Ih=pqDO^YiGVV
+zhRgnJV48LY#z(myE3YuSQmGb#tPz(_q}8e+2|`PQ_<O1Z$dg&O(o`5RI(Nt0NK|oU
+zaWc4tTBcCaCH2B<<^+x8f80Z&x~Es`Cdm2)9<FNHw#nDnq<b3mm_<4TE}b2`KPa!9
+zo-diBS72DiSaG5*E5?mf-5+^4dLJNDHEqhvp=AqtWiNJJdnc#%;EJwV<p79tnt0#R
+zVClw&C-}~i$^Y)n$(Z~jEn1vJW#6ExVldLT+;-TIc7FtHEwPc$QIu54JV=W@P;5=x
+z$nczgFV~PgZDfC%7EmgOhPmQ$7{HZ%IlTGhe$sveo2p&d{R>RYmz%GUnEZU52;k?n
+z=U4+fy`4s%CGQ=C4gS%m82A>_c$^S&@1$;tj5pK}Cm2V_&=RU3hsMMhKU;pjT74))
+z{SWtM`DI-|&hCecPh&VCp-Ac=O131skYsyveEHN~UI$9ADZFUDei|Pt(**z7`MLu>
+zJ|TZ8V5U^#Lk>t&_e5gT+V~cuYn4mNAJ?p0{PtSkzsK6ju3)~A48`YBASpZUBWh@p
+zICuifd3SAls^ADKBpjCnbeBt9^7-oRn_y}cd4Ds(vz@H41IgJgm_cq@Cti@mgnKt^
+z03bjjoGm;`K9`E$VCQYTS;mekNEAIV&laI=oN}RkYlpU-c>1}7Z|w-=h`%^Xmq+b7
+zDc8v?cV(O8jAfxi+}6gN(f#y~`sJ7Fd6R^{3ie&SoYs5y|FE-{6<<z|T$yJ$LQ*mu
+z)K>#Oj4S!?{{{8bRwF9fN7Ej}%I<wlrLbO;Zj**vu}9~aKq->O*m|m3E@Wp-?2(DI
+z;#`9`rglvsR*0LIor5WULs&m#g_52%^7N&Zkg9I=ymx7s$aWsuyHI3gPWSn~?A0fl
+z;ZE>a>21bXo;=|#<1z89&q$_@y{+F=_QixmI(~o@WVJ1`qy^ivT+om@_P7oPkUL2k
+zd6MGdu54#z@LUIA>p!m;glBwR-FWlc;&q2>R_R`--|@MB&xy2qaj>1Io0@*5K?F%P
+zvgocp^0wjBoj1u<mwihNY;-Se;2B4b@o_1M73A<ZU#zb4wWi5x;Mxk^rD33m-IHy*
+z_qDJ+xpj~sDP_!#(HS#~Y*a2xE{GxAXt6x8zqG+0;>kHL;RYJ9E(L$1wVMb2dtEZw
+z(8=_BdML|bs1G8NchjlfnVh}*aCUT^DS_`xEEw!>z*FNrGsl-Cu&C0PJsE$urs&}N
+zkz`4*X;Dwh$4p*$U&=JLU>$w%E_ydR@$Sdl7Z$*|@NlXCk;7uzWdAKI^SPv@_wvHj
+z`RPqRUUb<0@)lR)BYpY!x>6p<$G|)GTx;I(EZpI{FXU!T6?+3`yB>I1NlKaPQuMZ9
+z3OB$-eRlC(2GhXeuH$rHIkXrxY%9{e?Ml_=KCL9E0l(e+tlBPn*6DF*YE_$Sw@;Vx
+z71*rh?D*c;yTMc}z-#{^zbdi(0rR3-^Tdv7@SjIq|6k7n27amo|J(cM6EqqD0Qi>v
+z*ZVl@@JcFNQd@lTxmYodTTLDQ-O-w|o}q6k%^(vPN)ZnR&l>sykOvbc@K@Ln$cXs&
+z@xcg#gfsXxzl6-YEo;I<z&cV=mIbI1Yo&9?eoFsocciFk>70M_@m=w`8G0dQt#gk4
+zJ^Wi;bi<`H>TlFV<wNJo`TcoF(<Xx_{QG<GqtE>L1MeYM>z5S>w3@9_L`?@*i*+dC
+z#Fo0Thci9;6}1*{0UBYPIy*I#iOEJz)n9GvjAefn&@gt-?X8E6cJ&}s?DAzZ<g9vA
+z+Z@zn{^H^+BQ?S)AIjtVTdgv3pdhs&HVEr0DU7y*DABrY?oW_q5gx7{s3MwJQN~E%
+zg1fAQ&ZRmB1=LV#{Pb!MVLP`wva15I3xh;-8?r3f5aq9{J--&4>eS&%$d%Q1$GT__
+zx8l@Pdc?(JDGc1ECWcFg8sinI58Eh3d2G}inqncTWYV#Jo_ZcFOHEK7*?*BRqyu(C
+zlLp>S2EmwgT}6X#cI=CP4L>0Lq(e#=e;81pt^BHNi3wjsx=sE3(s`X4WVR$VG7VbR
+zE^yoB5-(^qRFh>>#V)p-$HLV1Tl>?oQ8||LQc<Ysb6$;Y4+Tr=rRsDT>n9&@#TA${
+zj`4g%ur6<8Nbj7P^dq>~QWaaQqfWS9pVW3fvLKKf$)Ru~;6PZLGv#c%*-Ci{@<^8`
+z&9~aUy&*RLyV`!$BK*uj8N+yP<8%35u|LHY(2ieMv28&XP&a4T>hRI^gY1KAx@CR4
+zdl6!dtyu+@#>~x0JIS1~jBy<088Ime6%qw4sQdK_t3kwuec9JKCLV1_{wD*%cYJ)R
+z4ZdI$R>lcEG`3WQ5p63<l$0By_py&_myh$roY%r$OU;ZF#3~qgEEH^ywJE%$kq=~$
+z;3`*Lc+Z+7>5%)`^eM%DRc4-kx@Z}Wl@^c$6}I>8I$%9m0VO{MrBcKuR2dZ{HQl2B
+zEcu{>zZ|Mgo893#o!;gf#*OqrnLPadx;?ir?n0o`YYy8Dx&7MxQ>VA)-is=^#m{tt
+zKxyJqp+ZRuMFoARbkqO>K^7fU)2e-g<qB_(BvJ;f#BA9n?rU?PTHq@jf!8RYD=~0S
+zzZ)2-N_}=Td%pEpBuBLk1JDzX$E<qWESA2y@h-5j`X6>OXPr6iGv*i_zdGel4%HFd
+z-0MVaXiGJV;)hC&m^;3rgtQ@{KgS$ypG+*xg&wt@H4CX{@ZF5{+fQPmy2=93zK34v
+zAV1D6qql5#A3o;2kgm9&(ODQ6ogZrzHvClXY*BBQGDU6NyHB<Y!P1B+h~M7iHhH-a
+z0e&;!e`{AuZ&CH=7!@j&%khk2G=prJg0J+5YP&dwEuUj5auE;l9jT>K6dYPjW?TI8
+zvTytV%H6>!@c=lu;=fUn2F~NJ#L8NkC%{+x!4#3&ymogub$U>vL)|f9gkLO&h`fhA
+zo&^I4u>!A0-~$dlm&kTtE@Es~8mSBdvZqhQZK>`kMcOsBuPP;FYJMkwd{9n)Z<t?H
+zh_dzy`-eV}>t-86(9R@d;S-ke-fMBu@t_}0f$1c_7y+R7WLJ2&c*zNE2rxF?I5Xm1
+zF)`qI(37c8T#OB$-w3HV&=#|fQD@<enpBEF8WY72Q9kQ(!$|kowv-NgBBX??#Qbxn
+z#31i-bQ{ebYY}(eMb|)Z@e-Gl@qtJj7QQfW<z0{vc)sSe;@P3@WoLLQ>}~t8W_*8b
+z<#aSE`)P`f#_LeaBZaUc8#^ef5zr!MuM=u)NP}ICE!d8X0GS?s?svfs4jQD==k3vg
+zBX$ZIQIvz@W$pap0#SmgZ@(?Ofu}k=4$I)H%gQ26l#6E`7OFEnv)y(fe9o+iur5o>
+z7b@ZkT{@QXvch+~-9!}hxPy}J9|j-M#Vm_{5K~c1yVbI4{njO<OB5}hky;R4R0tNH
+zqKs`;miQ{TeyI8K@q<L-n*z#XsYFQg|KaNzqa$mgZITH($xLk9n2D{4ZDV5Fw$qu|
+zwr!ge+qUiG_4nTY_pjG#-FxfQIaT}Yy-OF=^$R;wX}C&%EYQ~7!Uceu`fJ9Iv*vY!
+z;J<42z#0d!6*O92J<UE4k}@P{|Ij1+iQ>%<y?RKWI2uA+&-Vy*9S>jX`fYs4lyoOr
+z<rDkdkES^YFehflJ~v==kz-V4`0K<Ari_*MK~c6M@FJs(l+zEEAoL=0F2vY(2QV!{
+zs!F$mhdF5zXAG7uMAn5nX_N2<x384c)+EzT`MqFiR){2o;|}4L|6LnG5KpYYk@vj)
+zBXfSt@g_K4PD}Bw_jEm#v9BM4r!4@!q8FS1nqbg&{!^xjL)hM~m}WvJX(5<)8TQup
+zHF~*@jN+~Ses<aWgX1GmJ(#4gPQhOev;jz<47XHK&i6+MBxgeiS0|fRh)NtI!iy|v
+z@Qa~$*Dvj46D*h;k;Z7B4pgBsc)B-udd$aR-IYuQeZYbZ>;~Ea3TVB?Qg%ltEi>J{
+z2lkSsualPf-VC@Axz8_mF=OSCM1lEBn52ixZTEMMyCFT?P%c8#9K)QO-PbOF4W-fx
+z+|>-N-52SkP~Iod%--M3C#gkI5JsjyPXvZ(6(R%7NeB%2a+``NKG%Jx!oB$e;gI)-
+zS+FXOQ{SUCOtCMRso8)sIXPE!7%lo-s09>IbcCJaS)v?^J=1gx|EfSYRS8p;hqkbR
+zplq_^ldOCMqTJ38R2$WN<UhnprF-e`fufDG6*|@bNGsE$yoiaSCkT=mx1*zWz9aZ2
+z3>1pI!ykoV9LjegR!Sse^ht&+oLaVz<9lD>h3M|#|D2@t4EJ;T(}YC)eOGJ11k<xN
+zf;WWp-vpA{SW%eq#yn?y5>Ss(DXUw^-cGyFk+)7Y?Srx>-cGq^Z+ufP7>wZWjOKCH
+z2I1J_cY}6w1ukDa^x@@bXUCygl%YPP)X_McHFMRB7-2_dNHs>}WT|5g8>tron7-zg
+z_={JTzNT7_*Y9e_@;{vMu!Tl2Ywn=(Bvb8P;p{6z%vNx0NQe_m7-yIpqz*kpLAB<6
+z`MC4Rq>AUuEt3tG#f}~v>yh8VO^)bbV`UdiVLG94mQGQVUF;ea0v{JKg}n>j)e3X=
+z0dQmjV30#e#QbsANEfu%pwgWVAqnEy6(loh^|5}07?lhCIf_(o?I2!0DL0W$>b&q?
+z&?GIC$*&WbE*Z137g&jIHr(m!<L!yZ!fS5!w~T@mBlja@**Yw!bKzRTWG{;(`HmA3
+z(Tp0`sVPRR$|iTX$SrZfAB6Dxlv20QXIBLT&XCOP#Lw8+W>=kLuSDDeq^dTWeriUj
+zimE$@gh*WRhh;M6<(r*kUYwVq4cH4*@`NVS)39gG3Eyx}REs6Ec9mh|G`jUj9ocsz
+z=w@*KorTj{UMt=vL%^;?yF8Xv^nCO;-jS2t*6Z+#hN$=8S~&(v8?3d7Y0(}R@#$-*
+zzXa?AIpjZ~Mk9#;rux^~2|1ZXIGh)v1gm}vv%?AH_=`HncE$1*FhMC)|Kt7RgQvN8
+z%nAuwU`>~h+Ry|Fgqd`9@MfN$Th%2OKM@Y#V}o*!Sr)HI1IL!?pbbsA-j4>MBBl{#
+z568`Z1o%R3mVm^`T@cM5?svaRv%WONyyiALjagwq@+1jTGgjzEzR6$7eZNV10We8`
+zzi<?%E_9(G^6L*s2TxVsyy#Koh<}x?yV23e(mJ^==j8e6+>=0fIZIA=F4(gA&xK7)
+zh)Nb!2H)S}a|%I;<MFG$@TwG+O+gpS2rK~N@Bj*XG`Qh$Kcs$dn60Gl#|8B003H78
+zZ`4SgO?$b!>LpYxJK9>(;6ea#3Np{L%;jK`iTYymE+4$Sk>&Gh$Gl*q3nZ3206ye#
+zkF6Fs_#SQzT@aG^Fw{VtA=Ndo4KvkSJErDKNPpDG%NzgqF!HR6#Kp#6o%3JTR-DLY
+zK}aPWB+;aF!@nhI^~w`Gs=OV8zt`BAP>>e>TaAv4AXUaoPvK(@s65dlIbR7Tm=&`T
+zQ^x?t55pE0b3yX-53wmxPK%QG+38dm^r~OMiBwn-q>hqU!O+GJX17I^Egkz_bq-8G
+zbA4BMNc;7qDk*$`Ql=@$iVI3}w3$$a>`T=PucbhI;zm!x&wcm2V0Y%r%5{Vw0ovdQ
+z2&*+gNm}xcpKGs)MiSLTV8oTiCb9IPK^M(2i1NM{STpbEahlDeuRS$t%2CpV_90^S
+zVlLa?5eyIDMMLD_@S&-?!x13*2HlnG{i8|yUO0n}h<Opq<p&(K4ST{#cP)bLOd?7e
+zMiynp<FvOg)_>IS3fJT<B+BM4c!TezUEzkHJFR^S^rFqC^j;?Fwg*j)S&}~IRhuQ7
+zGl<pljmwMvwMI-^t7QEJdue5coos%o6!k;UpTWHkVDIlmpZAQJP<Ot@5%Y};aWOC@
+z4vihuzQNeNLQ7om`uX1Q*tgE_+^>+xk0JT1nh-Qa0v1!2oY#A`Ho!?Q#+}mcdr1M~
+zc|Nx(*!L!CK6S}?Xp_?=GXySCq*kGz%)Ls>h$O2+Oq2Xi*Cy(5C@EVQ0(SV<2%3S!
+za+IO6GG&z-tZDI|-S42h_4aBX>T1P%tChpD`E28ahP-6CR)k*xZHd&wRs&XuoFwzw
+zgKR`2wKs2{2YO0-F214-#w3s5DzbE$LTyPwW1~qMFpg=S#Vy0ZY#qc)4U9={3Gt7X
+zxInVd!qpA6767zwWFhpsY&FYR$N}cpT9Xf3m5RO$%EPT6e749Ch^A>MI<JUaYLgEK
+zut~42O%5p6LSy3YW7kIUTJcW`uPG@@vN=Rq_(N+KxTVDP=3MM5Q|5{S3LQp^ks!*8
+zT^-lvih9k6X6<i=T<3UPJ=$?J!Pn%#Mrj<xhV8^$kfe2byWM;oJu`pma?t7#xlVn!
+z?X?3;O-p$0tU*^kQRd7wNm`*{3j<^JRk`@7V;OWttYp6TzA{M_W~5bL$GIMh|D4Qd
+z(=HEKlL4y)DURIQpODpPpO2=To;TYoNU!Z(&&hnRo<KmN#jswk&%27#Hffw$<^!e0
+zi!F)9jS!_A49s-pQ?S4=9Cz~X)k(IxugPd^hNF8#l%=vYS~QB95DcOu-){dBbz*u@
+z4#d^*-DRNxunoRCBgOF9rL6NJ=0IfMD#>lj$zrKqx$8VbC#l-NcM1Ut(9|W!k`o~4
+zllKE$I^vPkUv?Eg*r}P+zg-?<mFbF=yTPwoKX@Nx*p7f#X+c`me%9)M)*jE86k(W{
+zF&iZO)Y+XE40X+0G7TJZ2P?Ly4F6J7x~sgtNp-{D&)WM9AR1}mP_x!TaVbnBvN5Ps
+z3KsEHNK?RqwMq!ug&RtHP_OSOyh~v=1;JM=yj`q8>|)Wz_u{UFmnFb5=p5^IB12rf
+z8QHW)uIoIZNbBXk&!d)z_CN2oI}Fi@b)lIQYGJ4=62-Pe3oPUCgwF=3lZ!#Ilu-3a
+zn#Lqqd%e?N?M#G)NGqGPH~(#E5Ku0sAU4tJMz{KFkp4Wmf!`jJ70T~UfFHbZGBcW$
+z-F1MpvUa5_<Wq0n6fHxd2N#nxPzRY5R;%Kd@2$N+Mo-EV-KQj@jlX>irX@VONL1t4
+zN_I^ei+q3E){GeiZGZ?QTQ~Jw-S9w&k*`jq-Tn?lnw&(LoFZupr$noxzdpG1@iVj6
+zhka?PXM!``upz^E;}8f!PCAOAF_CyelR&R4@VtebK*ERG-})r-X%)&>&aYK3YL$l`
+z@0&E4AXslbZPvg(#u6k6It+&s$r}_2>U@CCbN((^jvd$rPAc7+Z%9Pen;0n-lJxMp
+z$%cwK>bn(KLX>lR-mCyLF`!e_x$hOfg78O30}x+_gpOQnNZBlLtmOJIy`ZHg6yT`8
+zN8&TeD;x7UKM+G}3(oy5Rr5Y|j8q0$=`gA(^a+^*7xA?OEP2*`^x5GT`-Zh>%N|~N
+ztaZu~+c{bT#OL`;|Ac|kM~U{SY?#Ds-u`7PVd|)&&nawPFz0~Dqn9}cz>LZBDZcyd
+zZRBE8geJRJK_+8}WOJ8%%#qyZ6Cau1@u^`2QqMbU>%$VUI)*ayq<6DD-Aq5aL>pp;
+z3#xEh(`5vFX%(&M8;VWZgg$x%g{VQ~9$fPxHkm-aeTXPh5?PB!_&{~LAZPuRDZ)lH
+zdspP@joLM1mef4Yf{6RwUz>S5G1uw4XxCU?JNRfzVvH&jpQrW#B~<zBe8tkcDIdBi
+z{?_K~Wp;(ht8VKgI|Ki%*K-mVE|HiEvE7|Qx`5@3x@aw70ZQaQswYi2VPGsSdi?h8
+zu~mnTA}{-MS}%8t4q$~bx;VwYekBd!+SJx`FU{({waNE8Yp|fC(fxR;h_x(AWHt<j
+zM&QOh80v$>o-HDyljn2JdB0D+UL(Y3xMO%T#XmpA_^!-fR#h`iL~Nt^J^&M1t4Q#5
+zM5r^kP(RXDi;yc9Xb=wI;`BF35AS(?sI)>z9YtC?(<(!@%48M?IN|NyKj7ki1j9O2
+zwEcX=g5q&JW;3D@IcT-b5A0EYW<$e?2jGt9eSKU}x*k0dzjHlY@yK3}%`N++YV(P7
+zvH!;E9p;<vXXIIz(vAea#(y70No&Eo*}J07OWbuOtiPE>aiaCm1iuB6LR2Cr1?!xX
+zRxPk66({+(96EAZ;loTH8b#0Xhux-M_)Y#$^Tpcz4kVlTg$k+0;2iF?IzsroEf>e@
+z6y)~Gv@qN)%VQrWJxMy3PMRI?bKa{V_`QwkMYTE=QA$WV`eoZQV%dG-%1b3yX6Bcz
+zEfF%=46iDm?Z4SqoQZwtKPnI{1jwMWo;dpF2rkHx*=*}-H6U@*6{!*(w46ZRfYgSa
+z+eEoVM9t!tIjH3qOEMXGG#YJ*xsx8*`0pP1KSsOIM{Mn%7q^mvTFTtF)?`S#?^H%S
+zGCzC+!-y2jjcI_16F9w^l5F)qDvTwTaS&os7%vPM`<g&o3bspaT9%4tMAu=C-h)U9
+zuO3k?QKnvf@vS$Xfb(3^pd&e@&s*Q&+j64_&e>>+?4+PyUQYD;l)p$qQmTjpaBz|Q
+z!N{8v0h<1mIEIPey$R{b%8a46NY<uTCv#lB+MS>^FjVCjX#nBn3x#vFmWfgUq@6mR
+zpba^{z01cFc>bxzu?O(|n=Pg56Yl`CS_#jiNJWllQ4HJ2lzLFCF5wH?0I_iF(70qm
+z^;*bSqA*cXm;e}Y2ozOVW3MnSCdp26Ity-OH0PqdG#2E5eozD1iC5On#~W7n2U}e$
+z-PZGi9%Xdi#0%x3o2w;<-y#LG7=xU4We$X|VRE(Nh%%0=73Iu3-Ol+vbh%#hf{3dV
+z%wXtd@HOr{!53E@k5o~LhLBIi%Q1|{OEJIsqZj;Y%QQ{{<c_${rCPOvF~cEkHV*j(
+zoN^5Ya!m$6^8;L-YX=fvcVKbqY==@~2SQ#GHJI2QE3a{A+~{PBb8^K0BWlYdDE2oD
+zH3A}Oa1INvjE!4La5${hRQt|d8oMkQ{hTdDpdIh-t%zZZh8&m`tZ#q5`U^zkRaY3o
+zH`LL36G%BrK2{L?8IeAv==*9<di`LOO#1b~dq$$y7NGaMK+Sgtq*3e<<MRog`dEBG
+z@rNJ}Ym~^gYWntLB$|pO_Ivx_BC9<bDhxP{>T;G;SM}fCPEV}%ho6R_h;z-3c$A5G
+zwJjs}XVrJ7NBmQXbEc&l48R~}t6-8AW4xZRwBMBWovV$h^Y{cJ<tcWjaF)Y8^e@-W
+z(`22l{HfoXbBY*Iy51XNA9Y5GxnsAQ`EL1tO%!)4>ennmhWk96Koh<^tMEOIjQp^J
+zXbb>+*J8i*k3d&I0`bQbHH{*mUJ>z)hIay^2s!(DHaCnsJpiXa4kt7B4*1`AF!j7*
+zX{);=Uv7;9EYORWfA4(4)Yi4y{HiBj=KwbofSW7*Da;Nk5KGAN!YCF828cMguG*z!
+zIQ=+Rl>bx!f;&~7cG{7z<x_@l#!S57WtjEU`-l$`eIwuhl!)Cfn4Yo=KuXA=4+!NT
+zQx%5yg>gg)_$80e@Usma_kKI)a7c*_Y>v4)`&LM$(>XTKoW0xUIOX_qker&GlB2<9
+z%4EINf2+;(@nNzCAT^>eHL7s=dGT-;K>rI8)|^xc8-%{}$u?in7zd3`8De_Y+={%1
+zJBEBzhap@#oxp{GWP8L+o-V|P)qVTsb**SG4L>3D*sZ=$=e%BNjYVJa4aj3=)n5`Y
+zqVBCj07;O)>qnqS{E7&XUw`RW)UKlq_JTt{UFr|Vl1AZkN^d=5HJvGHssA~Bw%5%}
+zG1~mg@m0uJ<Mxgv9&Ws*o+Z|{Z1`G@rfI2cB`Y^P0j=uLHX2k~`D?0t*Xe+sUaJS3
+zrOzIzN=lnL{hv-!BcFmrunHBK{X27cho=nLU$n5FWX-OKrP^u7>#p|waKW43^-I|N
+z-{JBD5hBU6MVWh?t%Lk}{@Q7$&vdcqc@|BE^7{nydm8bk_8^^JdC6>#`4L6eHi~o=
+z_l!&<yguRo*`L;je!L{znESnapPJ1vb(j4?hpFclTTUq}pOqo}h&Xfi`--?pr^5>R
+zq!1;DR@qBNs9M-^76_fU9B7A!TDOTj=E7^YH%U~9ToqV@pRi>#T343@2FQ`A$czXt
+zKPbeaSJEFYmmvE)y-b~cUS+@D5}uVtlz1WkKyZoh(*J>>#H@1JZb?Y^vK_eY{bplD
+z?f&o(>9xa{wG&<}`*S+}@N9~$jSS-1R}b%~=NOPWvtbl6WPjU9Mfuy@CYE{Y9hXAS
+zBe)cmQaz<3Os^6Gf;+KKwy=hb14UVn{}UUixMakv1w~oAH4ux@cQ^f@`P55dxqUT6
+z=P$AUw_#%d9ha!hUKQ3n&$@3K(o?*3%<YF~B8ruPVlduHuTO>vtU~ti5(c5CZ>{J4
+zlLlQv`ui)RZ;<atw>N+?9@=2~I`FD1+4rHA@BoqT1FQSK-1nbAF9@P$iE^odMlNaF
+z_C^dkZ!?S;PP-zrm``O$1Q{buoiKU_k27`(8P`gpQ5RhNai^Xg%){1*8&zh-DG}|P
+zEnG;1O85x|K5IXLXRTb6Z<d_YL-MnkCH*W;Aa9d{trE4{`u7Nz4yck!o65LU6A6S(
+z(*JJwN)$4b@CWfevq)04;i{cdS1bbmde>B2?*B#LlAch0dC>d(`SqyggP=o=OrNwC
+zg61d^xt;&@9$28AuJ>HX|EGnqUoBfhi#tXL^^MK72qeAfBg=lDr_SKMB42e+xjkoT
+z)1XxPhdM|xDNhTGRvE^E8i?g|&yd8$^<CGG({`>ZTzO&ztU+x6V|`vabm5l>QJ0&v
+zVPnE4_$5-CF7tt`a?8=2&DF|vP;|USns??J5Nopqa2ibJk*nI_zK{7DKDkonz6Dz*
+zwe$O3?N7J9@3Wy{<>Uf}YZyu7wRGXuTH?g8m`BemUnd*y$B0{l=U$mJKJD~aY(hY%
+z!MbHMDIvV&j<XSnuiH)}m9l+iw%}NB?Ij^N;56J!g!yp>4E2N$AsHVkt^G|Et8FEx
+zTnmUAoY<`gqs<PU@^6izwXSADQ0n6CnCkM``T^!AHd7xM`tz}yG4?JX*PtM})=9dI
+zQjRs|{eA5>->XtNsopZg3BB5b!4IHG5C7{84DtyJSA-gCZd1jUCcx*B6frk}BFd~h
+zjPUar{au_?$w0#_kDO(!`Q;i0`nm9l=5zw9IcAtb)FN0Oxy15_XjGCwlxj<?XpV?J
+ze$^$hRXr_!c|=2#$O;!f6yMRqJ8s+A90bFh_Y%io4E&mPRyc^0SV@ztG@K{Cv6c!r
+zp)E0SJejYQg<zZxzb>vV9C9Wy9t@g@@%{A*0a`Mn)!L^1iN?77wO&JD!S`4`=XHpy
+z0__RRVg!BC`m)QK{dggE3xb-Q1flg|n&U+~f<twnM_%D}+40BbQ@8F8b2q27-e!P$
+zGiH`BGCSE-yCL|Rr@!x$^fy~KEOd=yq#zXWjn&$CF@XH9vX!20C*<~GMB4NXw@WKr
+zm2#p25D;eBO~^P&Nqx!&lg^KwVAK+K^1ZL_JA5-;KWqoutP9)y5fNmWzGB0;)gn=$
+z2-v6sefUruoPMB_p%dD4{x}h<X86I9JY~`n$E<c{q?(-wF=P_?iADRo$y%&p!^8_t
+z|79_TL4bTUS69;YCTST`P?!@mwq(H%MF}%xKXnqYOsn)VT@eq0)f0ou0s%2_fPP&j
+z8Pu-BC;<12YfIH3e8SO>jDxtvt(S=D`;E&*FE%#0+kr^m?C$G}H%hzU6u%e$OdnpO
+zA*1U)q0P$s5125z=_=u4iq>Y{9^bB47mi1st9Iv*7IXdZq*N?<`4RE1*HQ(a-95FJ
+z(>do54>C=7FaG`Ivt+lU_A8ww_q+z^@x%F4>ahjr&R{x4n#1vkc0@O?3#I(;_ZlT3
+zx-J96s((z;w)nL6x3b;AW_<C!3e|3Iu78W51u8C$oD1az_`QFCAd)9A_`e@e3auTV
+z>(s&0#iQ%qggf^tX{e@2hgFG~?(udXLOIeX4C+kCjzD*{kw^db1;TM7JQX1H?9D%g
+zU$wWq^z?gQqDYpJIm+Y*us%<|1<!qIn6<ZYEryI35Xw0>R=r0)mO+HxME&=9eNCXE
+zL+}w<j2ymWB(tiFLrs?bv8!YT6-~N2@-^lw8>80^{qjp4Dv~m*;`-`yU9<&3p;fvB
+zQc}DjraWp&5=Bl+e2UrJG7p4n6~0xm*(%~hma22nY<+%s%(!ikbLS*dVwR6np`)kM
+z_d8D*X)6_>m*zL7Zp(v&{P`!e>q60DpACJO-MYGhkcv1Y;@kmKyar+0W7@*Lav_vi
+zT)l)oufIUO7kfO^VYosTN%LKG<d9#owuHVfm~uC*jQrz&e3MdxYk=>$K9Ma|C(;l$
+zF^n&Zt`_g7zNuoxj>5m@r5c4l=EA2LRI|~Ek*k(4uGzAV3lnYXify%xNYw+u7MY+b
+zKaZ(&Mc8%rkWuhymGh(TdE)abGu>Jr#P{UQGneKtfP-+rGP#tKLD}NxO8%_9NMDVW
+z6aay=qcdMYHRS}O&+gxs>g-QA7deFTl;0*iMni)%CiWiiUI$XX<5QpIU+L0g23>g7
+z0$q(Xw`X3vPp08Pz_BNVYB82WNnuSC+E^mrME7YNbM6u4w#<q${Je(4-*J<oE(OVJ
+z#~MG1rD}@E<+bm;7j|(3gs?~wWGj?(Ml^AhD?{wG3zFHk*6P;;7gx#5lxO=G7fPn+
+z{#+1{j@%otGu*CaYY2l8KF9Ldt6)P5!yvZ=fEKw_|0T1}+ZBorsK~#cSH3+*-LG`~
+zAF-}>!@2f!)b1DO=zLFuSJ%Oe{8C)T3f6F!t5;6J?|N^Hj*t^!9BWcB7sa*mxtw}J
+z`uV&2!pKBirphUXdQ1l-O4O)An8N_mKqAc_vuutP{V`R$l*yVp=r+@sf9TA(;G~0W
+zXcG6Qb%qHt=F!#0|43ALZE^$&AHj=$E}AJTf?956$qfIY+cVP)@1uA7p4+kf8eof*
+z0sNi=NWDwh=2-As?7F+-e>(;EvPIzp3s(g!v5v=o>Z!usx;llvW8naiT!6$%A{Nz|
+z<RuFVHmgW}#~Jdq_qk|H>6Y9xY|?^r205h(D?;CVM-iugpf?mf;I!Cd3#5IBhx)e~
+z7N=M2D&jPX3@(3opLL|{Ury%)iCnBhPP8F%Kh88T&7UF*^^s<4Y)k!Bsd2Ehh4FnH
+zp}O)Wnpk)V>+SmP-O0IU0v!=d_xpqMQ1X}Sg=@Q*Pr*NTA!Cs9;JdgIuV<1vu3$ZL
+zv^hD|`KB&XKubf5{q0H9Yo-luJe#a~=PxUNBr|{jD{k1nOO<oIk2%sTN!3DFxypH0
+zFByhkG?T-MYa#erzPoe8>)`nDCw`3~;etcF=3K|h4`i>)SOrq7NwJaWjPRuSe{@x7
+z&x>MRMc8mO<b<q05lB7Fq$g%ueug)74rng7-d3ktnCnxTQb~XIHbNM1nXJ|U|82kF
+zQ(M|Z0Tzk;CcietOHgxIK-geQRqiyp&<5+9xI-9oTKXW(<DY|DDG4l9al*rP(L557
+zgG9Bkgn`xz-GCtY`7{qy;b}!=Lp*q^NEui!>;1Ph3!R-|l%uA%uuPUjH9hh&cA5R#
+zvOaaouelK?=yqE_H+}z>8F#{doVy~H*@u6;5<rh#j<~br6CuDl3M&$Em?Z^<yh+^|
+zJQMvil5S@}jkP0UjHb*F&C`ZOoDMYLTyaTuw!q~w(D96yh33a8_<WiLC$d!uNl_{-
+z?HH@G&PX-XG}Th=<5o!H6VgPvS}DFSx;En|Rg=T_%GO!?pgDHGe@4<gMjgE(TS7UF
+zzaaG2N-P@NLFPy{8DMeR9%Z_LL_hrr6s?FRaME2k*aOQJ?1o&b9I>1@(P;~*eBW$g
+z(}_2EZ3AOBK$Z`u{_3)jzOCSt&ld`t&T?s5E^Q!%#~BfSH{7kanX<RCzTf=Em9V+Q
+zODSdenRCs#@rMq2P!Be)SSWGtyvp%y$gfn!wCy>IL2buoDB&7bJR(@=a7)$-FMaCp
+zIcQ_$d|A5#l*t|<7rig8(&Z#4)15*y-4qb`rxZgQ$NNfPz$liFL5J+`C&pLb^69b-
+z$M==q|Na;9#e#mHU*~A))2{2=OPVM%i9AMX{*@p?l>Eo#_`EFM?*e8ChCtTGLsfux
+zZWuR{C<m{|y38k}HOimW;5=B8n{*x23DFuZaP70e&0`6#HHAVWJfYSO{guq8$I4gn
+z0Qe)pz-CW9S8H>ixG@#~1N~`r_5i`w@5j(Bxg2YphZqkkpfu5T>=eUoVYg-`z)4AI
+zL<;)N`rZPg%QBXb%&NQeI{nv*YbWMYkA4~^rN;Xqds1Dz&HNV`XTvqmJ3MOmYjf|q
+z1@NCy%t}UhdsH67VbixzC!ebjFgADzVIU2C3UdIjw-wbag={Vepaku>FP|CCh3o_2
+z(UMRP`t*EK5BJG7>6_zxr$PaRVx6-cCfw?ofFMZx!03A>#Pc*-ek2wPa6!mcLLb6S
+z{3n!ulgwWWjA`HZt&<<Q6k8QR5o`OTyZge~S4z8aAZ?Y|o)G6|@3Yss0a+mlmOc%h
+zL|~qK%BtKLFgF)@-~lLPqYG7iHkBjA554#QO+mTU2HMYFny-|2WVSNCQ%^`?-XLts
+z-hAVS@+M`$D4$PHYqK4Df7BGVo9Htm{u(Vl^SVVmf+YnK3Urp5(Jh8C^P>6OlNMZd
+z{I&DRYGw3F0_oDUWh<T6n3_*XA%%%gI$>%Ypxzye<Lz3U$H0Uv3#<*F9&^)wC>I7K
+zsLpN<xt$E`jpbZd?t+b4opMlUrhu3i>VsLpdTk4!opwNZGRWw3_hKcKnZv3tbII8{
+zqUq^Z)k4Z!U$!Fu2iM}WF5J}@bw)b@i-l&XY-cW#BB;zz-xPM2RZSykPRBiFdlgMq
+zdwcj3VX%116wc?&gw-Hyi0pjh2Rd#8K=+&a_HGJmV#?)!RXMjc;Ax8PA&$=>&cY4!
+z)i>B%*own;aIetzH`6CbG!ojPSw=C95d;AAk*B6|`;ppx!wUaQ0Z$t2Z&@1@3v4?{
+zC4w3hIL&8UxC!h#d)JS?5^m#tBV~<8@w^#Z3Ew1^ox?ncO6cZi6b49r>w1z2$_>yf
+z_LZys)nP002Ai{NuEY7&du)T|$DPZ51QV=C9g6t`the*~Q9UZT@3@<My=5a!PLXyt
+z*c&zeP&=EFd%eB@Ealtpx{+MFC?NQ6@B_^9T30S_Y6B1fs!}Kojhq2=ku5Vs8QJ~V
+zSWN7us$*wTt>Hnq6B8g4l(>6q*ElY_m?6vIf2W%4>^WeSaj)owwx8&q!H#HKpR$U3
+zo}-sop(l}cH!Qv9WLbK<{2xo$yG2u>n_5IRX=Dm66o=uq47Zlq49KwQKi48RIYm9r
+z!J;lHnv__oWfeXr<LBk@m@#EJFNbIe<J3nfHZQ&1JRf(nxee=bICP8z!woBxaoT<T
+zT9lbiw=nc5Y7aE}kdP*1_r4?OBmPBF8P`c*h0x!dht1g0pKab01hsoOoEsyZeg&wq
+zRE`*#%Vv<but*$UBj38NOL#b;*;?TZS8vZBjw~L%bVsY%xrB6FJwhQ}U(}0y_SXlt
+zAnw;VdWTu@lc*4d<@{p({jgj<A5F*%o2GbD=obtmu?rFi1y{8tOl`j;u1b)Bs7M;N
+z*wA5+K;vWya?*JZuRok$cvvr=x3EMf{$t505ciLYAvx^u$POABwzvvui3azmIUWTc
+zYF^hP`u#V*@MG2+)z<~P0?-4q)C7e@9&QKJOHlAUAWs7+G;jzhn{63WYZdCez16?{
+z-hYJWbC%HeoKiwV_qjU{Tz2IW{>5^J3|jCtE=?+OyG9SazzYK@S_nus3|=bPmd@gS
+ze%RwXJgtY?>6A@*!>E+IB!81gJ#)^;Mb2{=-IrbunZMEUHI9m%0u)ynJpI^?Iw#`$
+zc%^yJ{U#wG!NM>1k%&36@x|uw<inp>{JB`8*@}E76-E@UfOPU*k{SmU^%>Q))JUno
+zGqT{#Qyi12g;&I9PlNCsYsNLBMmtxxY9@toCW8@K8Fv7#VUJ{1!*J7@+l@_#FNamr
+z+~H~SFE5MG#{njwTKjUuzb1AXYYzdK7G-%v`R}4^qi9mAUWr!!%n`~GDapE}XPs`c
+z=jY77s8NR%;NbYfHRU8RGbdB?mc->}vx4_yX%N83RT#|LHp5QQ3|1d2zsU5)w5U`A
+zA`;8i4Uj51=k>x7iz57sA`S-kph%FMFYLkUjkfKNs$VqvisxnjT4(ZMX*`QAzrS5u
+zO$^Du&FqPt?|)GeF(yv8iqeOhDRnxKJzyF122L;f@wdz&1lk->upg>!R$XJWq+Yix
+z!IZPT%f@M!lf%FuB`t+B&X;Cc^$!$@oTH+xjL6J)a|_5s)17YM5)|<XIw#wfEHxV#
+zdnY#?2~WO-UQcD`Ki<NJH&=5*TCiL$%LW;vYNtu7ex-+lY1Roe3b`GiY)<mF^yfn+
+zQ{>_jQ_Ornt?qyX%)%fL(?zb{O(C&ch!1ZNu}?aX`0bN~sZ&xevj|Z;K{BC0`U}C!
+zOAv)xl!tAQ>H%Ui;v7ad-oQW;4b<pW@ZP~*h0S5ZX+}Z{;Rx*K`1U(!PAwd>eLI64
+z>?{jGcf4$#9<WBy=73#XjA-kHY2PZWUG7pmM&@$;DmC>RDW>ZIp(1os<YMp$L^x|}
+zp)Fb1J9w*9lvpoAIUI<V3}6>Q=~zKdAxT=Om*wx(wpf^xy3Bg34Gl5R;*$6{I5OW*
+zT3&EV6e^f4aJdkClW`m!!oc=k#2ExN878lm?)+|^2a!MbA;sZsr@9JzLK(*4mvTQ>
+zT}%1CzB9#>e}NiiTy6t+6;b(xEzb<E1;H#~7$}9w{9NI}i|N?;31-HVx9*;g3T{V;
+z`VS9Ez6T-}jQq9;UN$Bje-5b<hq8HWJA5{hwsJNvoS`eB!ngQo=#jKL{B+I-*IL`(
+za9iSfxOQ5ek7SiT7q^hq#*MC8|Go!a4P2fuQ%0?+wN<DdHGVatRW~~UfR-d~i!|ek
+z+?x5{2x-&VamGJv#l(mci?ed<cb8FeUHjWmm1>!}Ow_*?#wn~fe@J|6^geFkrf}E<
+zjK_~?BbYkjsZ^snoxxfz?6e8rIVNPkQ=I&6j$3s_GPMJItz)N|>QYvz#?7(0wEshK
+zvVkEBnr)R-1(}GN)xIv{?Z%wYodk-BU+|}xG5pujqbb`g%-T|@jutxa^6AKIpYR@z
+zM-6$fWxm~^*u;xKdOn&YQZn!0eTxg4g-<7i81|=<bUKwPK->^L-PT{vYzI(G?dhfb
+zZ1$oxR?TTh+N<06Ct9vU_r<Jwyv$Kj;RSAcWYeMJ8QaP;bIt;cmqXQVH3HP&qT05n
+z4oD<S#ICx+b46TFWics!$+YpeMA91C2!B5ZGtUk1J4{t7K*T3@-bMn(S7X1qG%Hqx
+zEZUdZnS|I~!gkbVy1gO9aM@wmUeSXB5>(<*K=$427Ki&Lb$ZQ(H;eAPadP^pa+w)o
+zb2Jir2H)jDRFjjlVSL<SQ0t<FV5W};c$96U7e<~To7)iCD#_!`lt}D6uJ2gATN*#K
+zzMl0LH{<T$M_n3@$DIwL+`fN{<}YEp>z}3HV9c|;fGxC+SFFzD8U5KAL@i#(o^}A+
+zWCiw(T6?E@iH4tY9PF0sB@bm15~w1gcJO^JO+WA<|7e6<tg_8I$EMPOxS1|rU@o@&
+zO!0y+#5@1cK=HdXuM&?sYR}eu3hJ{*|32*zG~)VwcYmfsF}|s(o(Z-X0ch2q1`Gp&
+zCzz|_x$MH`cSu>}vRPn@*bA@HP=8f^uw}FfaX3TKCJ$rd3}NF8UY_-1V?%*+0Tg`Z
+zGWy{m8m>^^WWo#`p1k?{?xfW{X@Js&tHpLI^%5N%a(nl%`N_%SCXx1dK}$kj$;FO2
+z6OYC;BBwpX6<!2i=h&q8t+2Pv4m<sA&su_Dnj#mtOHEL#$i4MuMBdv-peUT>@t)NN
+zHm#t?bgZ@Ua8)gZO=aYzj^L{1#*h`#5ix5RaREmTV@_B;4<bu6f7o7iJ?g_J+JU&S
+z6by_wYa;nJB%%e4+9T`dlGax*8j8($LPgBarc+4TonDTrU5m8WZ2@4j-tJr3+16C(
+z4<MdvAuxipDS-lIfgvk9-~AMFvn%kw(7ap6&O4#5u}-QBanhswqgX<byR!NeUR3n&
+z<s0!TzzR0ZMGmp=f$C#nX~uqjaw;%lMxup#6z>lw9cTKsM^Y&QX$ELIc*7ti1^d3D
+z?fg@A$h>@5Xf@FSu?mBYHG=g0RJrU5*IFJs(OvvXuYB^M=>`<S5)`$paUU_5gH?$}
+z-gzeChZO_`K%>~P;VC0^R>*ylXM<WogB)#W@R&j7E`pceKP|ij?H^uWoiO3-XrGZ_
+zpPX#I<c{xcj$EhMV#qCl&+}d2ZeF7Aq*QpRyG!2&Qc+WUTvUYEOl5RsFnGV%B{CE8
+zk3sssEEjUPZ$S+W2W}f1D{j0o07v^qp}R&ykb1ObuU#CU$AHNrIM@Bk1D4p_5W8KL
+z#or~3RlLi!K)to;--E#TD^@UIxR={*q@=qMXJRQDnf{+G=^8s_INh+Iq?B0h-$jqZ
+z`_gKaD(^cS1UqF2Gh*2g|G%P^?1}no;%KW({s`V_)!9AS89g)@5?dZHlg9}1ZJy&h
+z6l*#UZ>oMsA#=jWlRZc$T30;;SY#~@;X~nu=}R7L8=x8=oh&LYg{$oVP0T{ksoK7C
+zz|^C#ZC_LHVTHvKmJi05x%T{;T<KQ;{BsLYra8FL2xI$2590AaVp2}Prs4hzoeKe;
+zA1>+D#u93Nf?SQx{RN%s!+l@LcFv<#3@XxpW(#c>-cg~S_1Kz0PJ!Fqmu%k*uT|4i
+z`VAAZ>!bC#)7;{Y+0I)rX3iz;MR35a%;U2zt=SF}YibKDlyPtm*^7!wY-y5ZWRYaF
+z8ORdD*Y1<GhI8GW;>#YA*~>QewPfrdgG#ZC9I|$X@Cz{AV9ge!15!-o$<<5F-9l=z
+z%L3cJ$u-7rap5!<c%S|-EKZEpvs|QEjxJY94XBOUfP^r!g|(0J{lo+ARih+hfc|iF
+z-KF>@sgQZRF4|@TZWFS>>zf3B(An<g>hISkZu?=^yi?~i%IFy$$1%{tZ7zmUo@PkO
+z)LsdDqe9IH@3p?uCVK~rr;YC4t0t?w<9*4;asFS?&i2a>gM8I4`e?&M+DDL%<MFVv
+zX}=?*7B2~u&wi8_W11TMH*^`f`i`x4=ilvH*C*2%LGv+YP4c*cJ^U5a-%+76cuMcD
+z>;u94Oua9T!ti(Fr0zD0>*N?)R=I>hVP^|*!P~WS#of9gq4aJ}E1d6%Nj*lmcGgeK
+zg88@O4`UsP^!JvGnW#Sb&iLySq(O_sv1a;NEe&BR=Yyb}b%_g#5YdG)P~-|1iYRw3
+z9>QG+L|Ni<ABw3ybF1zVRbJZ`&Wy6w_0`3!;HlQav^OKBN?l6QFrvt0kZPt_ayvGu
+zOlzS_qsR?Q#nL~{R3sJXRRap%wian>)2P+K9Zt`csvpnWuByumUtEvizLib0Tgm8^
+zQ9!3%;P%0pncKp`12GQ6F)^bmyL`dQn-NXDFejH~mGcF)sq@DQ3k~P(qihHnBx2}{
+z*AV|evL|k9>dloPFAJ~sOBUDO1~-WyQ_oC5gK~LZE4Fgu>LHx9OZVVV<`2P?ddQb7
+zVym^tBdK^MxWK(g#LG8m)G*5x{)&_D9_l^$>d|k6>5aF4=V{>gBfcqPn3^q)jaWy>
+z>tJe9=&eD6fGg4x6(ltVkXg-nmaZe{@C!hQm<)-@mKZzmL+?e#2`lYF$TDGzMOBbG
+z%6-{Bi7q%g@Ln-Yd5o;<mZv{FL5LMsm{|#QRK!4{q(k(KI*~0``xPYdG$?qCsqTNw
+zl_Z)gO9^RC`tHt%8FE<k@6js8R)}Sx$al71dD6w7c|ToG2G(v>Xn^?aR$D}D-$-7>
+z&d8*iWaFp`V^Z-zhE+xN;!{#FYh0ntM*ARqC+v5H(A3y=4B5QY8(*0MWtECTW0^fg
+zV^gYZ<2`Uu6s!_0aIZOr{(g84Q*PA4{IJpc+m`Fo-PBiCYL1HAlPF}47y^$IS=f8B
+zC(N+O)iguvPhM(_B1R`Nw@(5;OQ;5nW^t0Bpo^66Ceemry><U0k|2ns9pLk#wLkR#
+z@Pz1_IlR$AnFSq(@mn=Mb%F`y<i!YW0lslRg81+_6Ed02^b_sHQ{G3o<*>f=>Wl;e
+zH`o1(3u1)4d^K0STP1XppJ~aHV!VNdF563`iHBXTVL5Yxq?P2J!Hb6wkw1l&&ZHPA
+zbU9t!AX6uIv-#77FJ}+wGJ8q;nz&Y5e}zsb1^!1RPNbjZ?tt&s07~8|u}OZ++z&8s
+zZSREA*F#k(c;%nEKkL7QYuPSzKZ)tR;WEa*`R8Uf3oD9yTHK;dyyB7}Y9nf+5?lUj
+z2pn+&9U0KQ*!N6<9Unoe%{XyA`CEKEyqK}ehPCWq2}Y^^DU;`90kzk5qSxtnAIh{L
+zOmsAB-eLWTmA#SKyFf)_T@hmzlhDo+9OW^FCge{JBfy{A_aq9P7V2sL_uNdFT70<)
+zT|TKsmZgLyFSEycCB~}ZSFP!Z5_BFq#!R30yuC0&+j+@{71|>@;tDsjBf+|0zC9b3
+z&bAx>jqhfe+BEcOJl?i!`-YG2$`n)6lfOBliw~=_idD0c`|3V#&QFSU_m34kN%ujx
+z5Olui{gv-<dqYHb+$1{lw|q~MHHY)y6{&=ys=PR&pma;B7Vu*y<ZfyKtiXg2uPLI=
+zer`e3DV@w3i$o~M_xtmeV!rX2e73*U${@;>J#&mQ56JArb%4ubUg}8nEo7+Qsp*)d
+zEb`x!_JA#xVQlL<)+WoqH81>7Txp^ZNTHFKYx*Zj+a9c2Bl57AVHv2|Y9jS!S~TT#
+zHpL$JUhpU*G}|*xk9ZN8|J<z+{T3~BmBVlkq-toQiDU-NP{2EvKp(QOnDVU_WG!(+
+zWhG8xNltV;$r7_bt}DQNrL69!jJc1dsNfx|_S4a!EZ^t4=1`V%dRrF(&d%=fO#WkS
+zWN-J9=GU21lNg#u=$=y*Q9^_<NcdOD^LMKxZ?)A<>l9rJ*YMdD!U-h`l=?_wXZvJ~
+zM=@SU_TOso#aJ!Tb#zneP8UQP4(B5NG16yzh@N=FAhJ_5O2lPg|9<n`wyuTy%s1xb
+zj~T-lL4R|i(TWO2V)~voTdj7D%i5PCfd^G${P@xg^4JWI!AQE;cBAf4#$b#GDJF4%
+z7K^lbs#)<57U3Llx@gf4wDr~eFRV%)hUUH#F18I@*ELqGd~VyBgsKYnk+X4#?k7B@
+zR$0mv#hJ<!Nqs10<OvbMiZ^3tGa&D1QAu2L4RLdG;sRC8lWE%#lYAQ71&2O~{^TIz
+zkIl<n>#r@)#P>-d^3mb-C0!=rdxwS1wpvSr0cC&$j@MzF&s<~9c56o9Sz(P1;+jh>
+z-5OTRW&m4?2r_aoxc)KftBg>$AR3g~%xiVw{io5RsqZxiYK(_H>-bdJg4OCkW-K1r
+z;oiyw;x=B*)%w6_^5!%yGeYKz$Hog4HG%f7Tt9cS6#W<5;5;NrWu<!IXPdecZzCAB
+zpD)!gl61RoK)<ra@`6Y?beD+McD3m%uT2;1t{<%NeqsJ014F=}$j-Y&pXqxLKA5Pw
+z@aScOy=#jBa9d_lEnOtq3;^n{WLVRNdXX+)CE>Gva08Zt$U32Hd$q1HtSH~VoMf_0
+zY)P+^{(nU<IOuI~u>VyAYde&ffPqDv{GTHD{KGv(XT^Op^m9?ulS66Z+hOj{hY=Gc
+zk`)YzQfj3HBMDWMwFdI>T6F%TP};YlXv1McH1Y`YH!d|vgExv>XF9Pl!{MmvYFoOM
+zJdz0d*xhL(_LXlqz#$$CzqInnnkU`<55r1k<y<f{Kc!%Zw#_3>ft~I7&A0Q;E?4h6
+z81Cg>1ecmX{PREm&&#ZzVPf9kT2W7HPaC~~y}YOJ%e{fW!QjHS52)Vh`Yl0U1wdx9
+z-rcS`-wRul$n_<g^P_=dT@G!MiiLz!BoX1YQ0}x}<y2pv8Q9;<zVq^xT%S$sF0C1s
+z|Kh0<BHA&AtzM_NZd|Q}#Xm7Ea1s;5Z<y>NLL&Wibwlv?AXDoI9ER>|Wk#rlK-<<8
+zu^Web3aOb%U3_1$d<GU_BKzPs!S2-d?tw6(MymxG1|S|MRnSX~<1V-VU-({Fe>@>T
+zhT}HfqUM*r>4zuimNSV20Nr9BNvk5!wPb#M6}UFolM3<vmH57z+Tmknh?>(BGMWz4
+z@}nCbAji7f)yBd4e!G5kln_biU5rB)O;Obj!Scr<j@=|2aYh6xr7_v813C<uxyX>Y
+zaVVrq4MPwTR_2@qodz+PdwKLiFf-RM7p=WGHM$UWP|S9Pee@i_XMyvjTI<fVTT+eN
+z%recgG1xlzLK@6^Z4*qHve>1y@1rJucNoeGjhNK*$D&z=qo@eT>QY6a3Sqo~i)>ag
+zu|-*=6bqg5GZM}pY3+sfYCE>y-w`9I2aR*cETTd%cENlhS-ZY#yKbnCl?!u{lUyZ8
+z8JQ!rKXYJp3TL!?#FQ}$PRz=(YAp`Xl+RMproRyTF{Oq41#9<J8)K1Nk6{T1mYGnN
+zr;H!hxFexZ1&o38hxtOPtpDu2KY!+itO;!IYmN3kNsbT@4+f-%vWAdYPFv8`*4g#5
+zs$pm^s@E-QlB<vvMA$8w^mI2|kFTu1Yym<o#d4bx&1*6X^nu%i?wbZ*%t6n;h>Z=L
+z{TqjbB_x!g#Rf;71r-SJ$Rm`%G8%P1hN0Ff-=<d~w<`oOUmjl<xtB4J{2X(XgQ5)V
+z5QvS%NNXl{0~jU5!@r-69|x#<`wwcVsq40wM^;=SDV9=!4m(`gs*!!?_XrcH1!e@V
+ziJ+}c@{Z-dJ?-Ru712I(E^6wOA(ZCUb{e?t64{qRAkF(mBB7L$FrF_e?$h6@W_C0R
+z#j=m4(_+aH?N@Rcta)AFTj2uiCXolp^T<Sq#LEMP6(lvWiDbvg%+aaQ5w2`4Py_zc
+zMmx<InA@ZUYb9$Nx=-$A$lKGb3H$BYvL7*cv1TaL{`ePQO$5s*)*FeFEQa`{f#fSC
+z&Uym1mEvG69DR|B5@`4)uMowGV<{tcY>%L0#G-as$~Xyn#4x?K&K;jZkQY*6*Y$>4
+zUJv+Iq(Q7RsMHRVyE0(@5h$~Yzy=-xW4na0Z7h35QJO{z85;DR3`64^jQXX?x;nc#
+zFrmS4r%Ck5wl9f;UDMMCNA?@sEz${6w*<xM+VHXbP(24(kj2Spat13_<{9XMfES!3
+z(8G^;d00yO9C(T%;<?izkq0m7bQ3!HjdcPFMjV!%tBirks*np+PZiwAe)#L?d8Fvp
+zJ9g8sl-y_dK?)f$Nif)0D}&R^1iOmpc373*p%EzRzafRh$@3vCCs^@(TUmWC^@5am
+zn5?%IkOhw5)kHzYXsGY>#70IDNeT)y!;b{$hMv(CDDRIytXVNqv%5ydc4cl=zxAvc
+z)}^1cqaLpHn&d3`pJxo>L^>vMP%B_#85=DTm;K%oFa6neT&4BL{t&L2A={;LC@*}M
+z1tQ$>P)}Io@hCaDdSW*|{QlK+bKt6Bfszd1Yy7@VV7kDc$n?r*$|{O!^2exomGuFy
+za12TGh{ICBK3U?ZDzmVQC6X1V6ix9}{w%r&Gy?^~ws{)V4Fv#_iNvC=geG?D=@o4w
+z;9_XS$0U1;2d=5@KAW)qi3(*I3s)MHpYe<Dt&BGS>3~WKKfrWiZ2#6#&~ve(sHgPI
+zEK|h7zQ5_f@n!#JZyvl68flP`@eYOKf5YbnpK-?Z<`U!svj*^y38=@hq(4~wncrTF
+zm9ZR}fLt_!teBUVa`1vHo$VW0QCpB-fW~Rr7}!0V!TkhpW#3{~4#+{>Esw(cge6{J
+zggDMK9&1!+d|HN~UJ{)VffhicGy;;_=<-d>{zC_o1Du~faxY&Z0l*iZE9OBF6%UhL
+z#Kv<n0bv=w3#ntI&HqIa*<7WLPA())UBUX*!s+@c7y8Ya#4z2nG5xPgVHQ15`lBQ6
+zmXYhIf|^Oxg)phTm=DRSi0Aw@p!E#1#rXxTZKMMhjC-;jpU31{_)ioxOulDP3dc1X
+zjpR>}Xk|EJbWqqj?Deh5iklZikXTMsQx3hGm58r9p)6ZL9G|}*%#`XSFulTB!tGTg
+zwj=OU4m}bK7T@9Ik&#={{qp{#Pdc)7v+Yjc=Ke$=umylm>N^Q)VjDfp-+hld??dAR
+zqmfn5%04{xtTv3$F6RJd{Hh*O_1#j9=`leOFg?0L{)Eu(@H~YYdX!e!*GcpRh0)Sf
+zXE*~>9u-1vGXBn1Z#+10!4kAz_y=XmvM&h-BCCR8Q7y~(fvcVfW~Gpb`FVvqD_go8
+zM7jtVgs$p!1jAqao4#sh`g}4jyWM`}(4iT3jCrC_U?gQ~rwa!0!emu<p&jv;F(tKy
+z)O7w2&}ABI)gtEZqA3}bjJ!cHWcwrz&1OW$D;fd4S!Y+C80mF10Ak17uvUxlf5CKc
+z(qG-l_qxqwbj8t!VX{A|68#mNHiblgEuv}jKT$+7t8w4VTE~%mbootXBJu56hdMQX
+z=d<R>*Tyxun!%)23FRXD<J4Q|+AZnmt}A9wU8m|>_{;Oskhgnt38oR-`xY&Sb}!Ud
+z2=)OplbR*^xF;O38rf%}P)W}a^l%hF9&0W^zLDFY^IhUTLaFgNWm#AP;O)=xt@twT
+zV*OOT!y_rXr5%m4sAL04d3Lvz2+66JNOT$+VrH(W|Kh)7-}KG6x?enjqyH((SIQ1K
+z#<XA5G+nqXMGQNg<`Btp4*trlo>kAHjF94{`63OFhs({w@AZWQo!y#8Wfi1XI793Y
+zflg_CM^s0_SP<ot$HVrZ2Ts94b%FaT0fthuFj}gkI--ZM-7vZ0e5~=S$#g9AepT-|
+z^Ex=615NvUJGQ44f8h(ck26#ruDqQLX_&fgr1X1~!}dTZIEg7deb6g)cWqZ*uCF)!
+zn*<m{56;cFVwp~x*-ETV=)rPUKAJl`HM%OMPE+J=W~MI;w|XdK9+lt`Jt!BQ^SyWc
+z91;hggnJqP?>gK}|L7St%Ryc{K&Fg6$9^e}9nTe+oj6!4U+}%-P2#NTs8nV9#t-e%
+zDI}Z&z7SldMTx+b(6o8)+Mb|F06Iodmstizw=we~<C4^_8l*m{e2eu@fna1Ed7vTU
+zgWR>{(!#<Xv;d834AZRypM4)N(zc$%F_DV;qU0kTmRPmhW6QSuy}9)BtYhnQqj7lc
+z2Ga^5K#s_^%I@WU$=@Y@Hee$(yO8H+S=3}h!s*;WZE5y^+8kd4^>q#8wCrPehSHZX
+z02{Y5mFK#F3Y0{+C?yp!OskkYFYwCh?;<mo`n!U@S6|!0sE5u$7qeDTy>I1)Y?uei
+zBa_G?DMW=CaHWT7-*q{281`KS8=|iguBF)2h~8@t=XVjx^^9}MD+qbphomRVy1Un6
+zl#)D3dxH@tI4t52?@uAf5bz5TO8bXCP`&;S04zb%zBJ#lqdzI7`j9DFW?*Eu8r^j`
+zIQ?R>#xmE>zlD(PVJbVS|9zu(*L4nT=vw0(2!W6i5d|TRV^q0{h!jYLs#N{2;ZSKA
+zRA^i8z|>c8x*(n0L+QZb&hc%l0oH+(*sO)kS^(I39j6Oymf@@?8h;IdkiK5NS4-G2
+z^X?lyI*>AZ{T$_i5r)S0p^Fxkfl<cy9Tzt*y+f2#1`4D9F7O%njD*iV@cG2OKXOM%
+zz*Qy=?Q%9cDPTwlDGopXF_Dz2SYuEs;?k+FvAl2-6&fw>V1wugk;Pdr^az27Vq}^k
+z%N10)j4YKAX$hI6h$w{h5M8eAF}GZ=itikHX%VbJmaE8ex$}R$%~d)A?Q^qxw1OO)
+zW!Po|n>DeGh9`@n=w7RoJB09n@I(-E<O84RXwE_iE}Z-_&E<KcqEtC+zppWO=5stm
+zN1=z&00dy2jebtbXhi1?v+K~avQ!zO$XmpTXR+n^8=a;eJGckhc6v|iDG|p+l`^U}
+zh#D9`RceSNK`7Pvyt94+5)QvBw~xhYVeSYd_#M9IeGx^$2f%95uyz$`06u>ps-P-0
+z7#$CvGq|F_HXE4bCG^UYCxs&Sgdn{mxbq!%a92nvDY7OvF22M5<KKqXIZ`D|9(bCI
+z?|emgig5qKF^+xk3}*@+P`!Ro4L|~JVC?V-Bh<H?wQ*XmiNnu*T!3Ftd8@&Nx4#sc
+zB|eOz@r0t|$Mw(6Sqs+smeb`bs#YT!9z|8Eh&1)W<HF~Hup@*QthO(p-OSQxZ>s~g
+z*$8TSk2)XPrHfJ-Atg4?ae3z7SHWy>!E7j%AqcLF{mg|9@whhe1mckGU0?bhdU=j*
+zHqeU;nB_%GqwWbx%I-C{*KEhHuvHIWn<G45qYL&Q|2Bpv_M`KRC`q|`=9|plylA4h
+zq@2+|-k3Z0&v-yB;6XJ20az>K-;gp&wP~2q-BVJj7+qvY6)|)5G)CvB5buA#Ki5_3
+zTX+@S854F#iK<kIhDL}+Mo`s(&W_wB1{XdjlmwytzqQ6TvyLk6T1{-8c{@G#<)*GE
+z=ytsILMxm@sEG8)aby%zEY6ePoc4YMJXy4_T10V&7-U*Ps0dl9AWLQc?=<z!L#4W;
+zV7zZYL{a!oqrU9B*+kFHpy%iO^%~tZ6=b-+-uv`^M(_<vDVe$Y9<`wfPuA8jx_gSH
+zxvK)KLyEr+&;D~b`9NC0gAjlOY;E-TGY<Pltj=tyIxGjr_M&x;ieu^vH(8pw>ZkPV
+z2tUvx_|A3IbXBSPUA|Z7t@R%GqVSG2B|$2j(ca!}HnGh*W@W_-kuHK~-gPtz(PMYF
+z3x3)cAt1z^qt0^?QX%7bwHeU9=%7hBt<lY<e}AUe`4}V86jd8QRjSCcCkGL<1!pZ3
+z-lUM_3d!UiqM=c2-oh>~qn8)4jXKU4e>^F7OoTR^L#c?YvB><53rrk%3Y}+^t3wQp
+z?UVC2E|@4OKUEoR{n5r8zr+J*0S`a`FH3kuTVei`lyPcwp~rSjMM}kJoq>bd>GS@h
+zJ5GNOA-rH~jfi5Rv2l{IN!0K#B8t6`w1qwh70zL^7J6YBy*Q6uS;4lNJ;L5~vWaNT
+zW4uj()~MMV$pdJAzQ=r9?>tTy*doU)Eqa2H3X!C!swX#Dt07Ajgi<(TLPWtK(=w`D
+zAsU~+HtOibdCbxxHqSkQNx8Fr@P$KC#mwKl$nfMrq>8c5FuH4srP*sZ=bVt@CxKsL
+z3w!_qpjJCEW=r;MoSleE6{ep1gm5^N^1J_~cfW>|?UCv4SBTCI>YPKCO2p&4h{q<7
+z6+hX?X+O#gsSrx~@n($%dST8BLt~|*%6EmLHze5k<NnY#0S-<fla&0{G{wx#t_JX+
+z-!&Y&>#OjjAuCnXz##GPD5#ztJ`kDr2?%VSdk5m&47S<C;ez9k_qA5gE+3ve@N`ED
+z@V<c8S-5%0MsW#e&8O<KXTQLGY617F0VqIIGXIg3@ube1W@vP;>hAu|@BZzb<9+$e
+zdIaBERBeEG_g>=BF+`jM^<MYv^cK_J0q5s2^<{4&^r+ZCkI<}hz6ZU|bzcvN&UJ~P
+zm4qZU=P)bF==nJ?hGh5N&iCt$NH}K^QA|8GK{PUoSy@5P-oh*|`Q;>6J38M_aLxrS
+z;8M^6BAm4hjqPJ`=Bh=A$ibfmz5t)$e)0nDmjEmv9sDV*aZ!>oG_fCJHBv>i8cQ^m
+z<~k$0-god_AXf|i*aRYqeC#~WK}Cop!R0x{oZorP@>1}Qhp9$!kI+A^_px^(vy{kE
+z2{km_<EvPMUjK*?L<57UfkDj568hFH%t{XtybsY13$D!HU}U#Xw5tw{QyCaljpaEf
+zrTYDqi9@>^w>~?~eHc&oLjV%61LIRC9P&kD3I>LDt2nI$Z-2u4&5Ky0-+yuc9vlBQ
+z!7mD2QTPNMr7-ms^vq3)xfyKBXV?k#gb4k*5IAd4wHh)lg@KxP(KLcq&~8u?)do?u
+zKm;>A8bOFUykFqWA<6vBOAL<h!#jH=wc$xoUz{-_N@`Bq?+1RV-HvY~$Gr~%cv-?L
+z);RGWNF@^tdT4xqL>RuQi=6tx%=>HiZ|_<~fh?6NO&ug!CHQ$qh1c_Q<TtNl78h~4
+z2+1_z_CIk#--BSk%i0h^%C7o<&)>Tf5iC>OxQ?l>gz(|}Bx>M5%7|8DnXJA<d0+%%
+zG=rmin7w|sJs0ycz%Rio8?Lsy4+40_0!j$+2c0#<rHZHwjAE@%`CXX1LXkB(asMYC
+zLU^yfQltkCk?h)wNYmAV?;Ltzp8Wb1^x^{TvQH7mPqxtaB7A368we@F_xbzl5kaMj
+zUYw`6F^$bLuMNB(LI%QTTrSRDr7}2*bB4H7p)xQkLo5AHl*bP2ZO&f4#s+W5MhQRw
+zwmf=#AMgQd3aY~sQpJg%;pZGnbJt-bXMEhzR`-n|8W|%!co<c!dFNi9hh1H)BluC*
+zoBe(ee4wrVN3|NV)NcLufR4rv5qJ$E9vw#w3{l*gM$gXpjKnA1EN~8~6e|n2&_x!e
+zU<)b(qhe|Hx)G5aR4#rA_}7F&y?Y&UqaGCrpoIO1kh0>OGqs@!Ux*q)6s`JVCtdZ4
+zg%DnSk7CNlpQiHkbEtB~JNE#QB$$<D8mHc*aq2Df!hDaa|9%qufHmrWU%r2v2-@1$
+z-UF1597k5Fx79&Bi4a0j<V{-jCEsPsXsUzbs3>wchZW*w|H+p(bQ3m60RCVWJ{cMp
+zxN>zEYYkE=S}O~lk;D_~q3!Wd$K$)GeBedm@m=1tZ;bcq7dg!{@6tH=rWbsvdNS+Y
+zXM*2`wGXHM-wi#_L{+MkjvOc1wb!elPjH80A$)daeQ74723z7%g}79eq3-4r_$ECY
+z$_3b<3Gj*mA|d4`tg|Ggnv6>othGc@M16VA=a@_J<gN9v>&v7>>ChDM_+%)FExfbO
+zS@P>w$*x|;<(bc?moXh<XuB@NRpI|Nb^LvTa}HH1AxkL^w>kGhcrybbNcQYO4GxlD
+zzk;dPgKyx;f)9l%8Y}bIFlk7sh*EV(v>MAO89zNTa&+JP{MpNFV4~1Qwrl~oYW2t{
+zh~w58O4T8ul;;lTEUo6UACLS{Uu~PAt!fqp(eN0R=U*hA*wtx*;nn>W8YkbRb^Z((
+z-3{eES$E>W5O!!)8`%7iU5{BHD-}vdjuTHzc1xMJD+xa!gp?Gmh95Z|zFVa>DgY~_
+ztY(pVuKm$_9cv>5AOU0|jtU`afGt%9LT!sc7cKH;{mHWb+m1eKNe>*R^7M0vIQCAy
+zP=}vgx<KRPw=m1gUhv<iS!#EL^Kolg8@zM!Prnfov2c!b?|w=L4@0Oyc#=p!2#MA?
+zS#!nv0jwo0*N{?L00|%TpS-spU?V1gKZuH+K?o_pq@|iqPn3$*$|AaGJvq7mA-pHk
+zl=6||L?dINq&7JDmX~N<ID=VQ^6Gx{K8Zu$7yP&}RVtw>m3t@u^!3zTZ6F#RL6*v7
+zS1(~!RzkO=$NyQi{Q#}T61Cw;tSyMsGAc^2-q-T1|K#L7zw8Dy0Pj?^!XEZ*iV_#6
+zWuLo^AkP}1UC~2*r|khDa7BR{9HR34i$uet-oqa{=H%C|(0Kb>elf*sa`bo5h3^)z
+zHR}HzuOZ}VBnhRdW5nYVK7{y$KnOve)p58^`>;4Ei%>0k$bagy{UCslRV2i7Ar2`z
+z$v(jZcrt`Q;PRYg_g<>czTnGri^2=KF*HxV<8A%W9OKFO&YOfsq5iK2zg2pZVBZ1K
+zeFuCr;$iX;wgK8JugII7btr^FMTu}&1Wb*MJv9(Mde<+y@wlC{<IWnAQni!q=bR;b
+z+#P^zmC<TSM~+cCay)e5F+t^Dr2h6deYxz;uD=0zUx<7Z>i?at2cJn8k57;uKI#cP
+z^jv%_5z_CAtcB5qZ|^1qX=Ok-=WvK2t(zONcQ#4@0)z|aruTuG$62lF$?7Xj9Vgj$
+zu*b`vl22cw{`MQ#R;!!7`#4~|VIH0CzUwvqX!rKBcmMqjotsWI<aX1PoYq8xgQSO!
+zK=hb92Zg{I%^im9IAe+p#X#@n1QdWB8agy=;W>>XNz1acYdVVyO+O#I+b9IiSVR<2
+zdFlkw@Tku#mkOjLJ9mcs`c<Ub&UNVRMjRpSyVH};gr9@;*3%YDrls576DmR`B}5eY
+zjy>&yoiKku$dE7~mH%0Yo^!&gjV7r7YG4TQDAoV<AOvWQs#K^PJx+G{BBtK(y$iPG
+z^SvAVnzY7vjoizo5MZScL#|YNmKA=Rd!z(!FcHWJhm3HBB&{Gq-#McTidF+5R9FMs
+z>1p2uLO@&ipMDNCFo?_Z&}c!^I&(U7$O#EO+v&UY?pQ&4A*k6RijYa_I|(N#(cmyB
+zMKnC(eHTKYYJ(sp&S<jB7qMAJ>BupXvG2eci)pNQ--ndw#RZ(!nB_&^cr<h<@~O`b
+z-?PvYX74r0l5h9rWonychlXb_lM<!F$7o$R>yw5axEs==K}Y_wI!UPl&UxANQ<{Wx
+zVnechKm7oL39$AiZ4<%RD8d3DQeOCL1DzrsXEcpdZ~GA6c2fD<Lf>wf5z=Z!S|YBE
+z5RHtX28W0Shmqw<&)k3@eAd$5r8{bGhe%v#LXv>c#3SS3{~YnIJp`Q|tiu)=w$;Kc
+zEn=1y(Tj8F#RcEjz#88^9N+v?D7Ep@->rra{ys=adiW^WV@d)Z-TS**HbvhXf;|3M
+zPxuR;(rb&H=IK-2#GdW25PD+TSOY2|8XO`T86)1chiGURS*iN?wsT-jw~csM;6QgE
+z2LwSEt4KvCg-DV>7+wEBJO82W8xSf&4Ga<u4g1epgKaf2OH1UTDo-!Wp#~nY_kSY@
+z5d!f<kidiE{X+nO^*d^RTlnJ`v$9O{-FL7>{^%D#r%#^66*)*nG&D>+xtnD7UZUaA
+zKv1DH)@c8?R9=uf4OtvE%fMQ6W4`0u)C=<+fp*p*;+W#*4T@Vged_Mu5Hd*sI_82*
+z(?A-2;D_&GTzK+`6XMC;#Jl(6tU=GuqGxVy1MmMvutNeHCxG7Kk&V2+tq>k`98-Df
+z+1rG_@$TE9Ww&~CJ6F$c?~F!O2S^VdBH4G4cx=)OeHh5;@(kK##v=AJ1L}3(Hfwni
+zyS(g2bT#XKs&A18)gNyTScixd>5&u2v`jvImEy*=&Jd8cV^O9hKeVJ;L#8QeV959X
+z9~ksr{@4?RGY0Y;ltQ-K!EHy?e_iyFz!9<w=P=Di7-qZ8Nnowq^~&M~CHsA%0r)o6
+zl@ljA4nGk^9pOitN1Cw)LEU!NHyJr_h;-i}WVIH04Hmep1(9zkigUiV;KH1rv@<u0
+zUS9IfITv<bv3fXXw@`_W+TXVIMHC^@(rr7RE4;I>Xw(50CI<TfrK&nWG%`vwI`01-
+z7=$QBFI{2V3(jo_BoJDqx6YjoGa4QP5_m|w4+y}Qi<XWYCmJ5{LejDM-|-=@M<M*Z
+zf-fN1wa2#>+j}7N7bvh<t81SdgI->un7&3abJGtCX@yKMDOYzBZlgCucU#<loqw-=
+zKZN^4ye6dV9C~R1y)Xyo&mfWnH8?~vK8Z+69cSR<1z$)c<Cyfo6xpS7L2C+rktY;S
+zHUS8MD{@MQkNJM|c?OXJt!bV<<!$~)B>difH^jU4Qa=7P$>eSyp38GwNIViM!qitN
+zZeAz5d;z^M?|0=8erv1X!0p1jA-JB`-9C2v|F4=7<nTU(q98qd^ggd)8zK0KRJBTa
+zV2aj-Gd#({4;v<cA)q~ba4oi}6Cf1!B)j&J?B0jV3y=|LL*w0(n3bhY<IXL+_I7ej
+zkrNG%QaXBq(xE93vOAqONx)c&xf!yH=gF^K2@`#NL6S&(B99mNRR_P{i|P5D2Y7~S
+z<U+<V(byz{c3Sv0TMrwB5IAj6wE>d72gt8pUY+N#ZE&aO)sv*P0X&%+K&S+ZhK5O}
+zjs}mk&wgv3J&jpj^1J8yX_T9CJ%CR(N>j>DKS%lKiO^#p^B+k|xI81jdYRURv*b6X
+zeM_w<LL{j_PQTlWZD8}?*l~O`K$a^H*Z6b0AZTdu*aR+Xk>9%c#FP@R#gj<@)*{oC
+z(y^z)BDaVnrFH&Hx2R_;g+ELSO7`rd`uvNi;bB~s;j+vNx3jd)pP_a3v=7q>?`R{U
+zk3#R({M`PxSo7Z6_wRwAHb>POGLE-z^3Q$4ZzA#Teb`nDy|RROQhHwW;0YuE-;AO>
+zbsU-aKK&wz$)~T8Phaa%`?um!ybnT_tJI$VAnAcaU@f-UM8+{lNq*xx&G$}G+_>gL
+zdm#pYyNdsyxZ6P-zGd8cpSeFGkd@l~UDo3Q=ScP)#GX6-1d&@8PZj|LyFWc}m}tZ|
+z^AK^2URoqOe>N1rY=Q8%JJ#kI$)0`GUi=8MTE%7F&X?sfW^sYWJ8zL)x#WMPSIzGW
+zHgcSe*Z}t+0&9_R>}Ml9&Ly^Yg0sjtA=!73?84b6?)yDC1kkqoN5)9^9l+_r_k$}6
+zTIbIA*=k}7+IO{8e&?t>`vR4xpTjwaZMD2cVhxRxZ_zq)3Y%rCcl^HL?#Ei!b#%{l
+zy`F6!T7Oll{(IOhGOM-}-X9PR3}PpDli#@hL}dy-IRs!WGD#^-9rKPT2SRzLpKa8)
+zCcj@uoX(M@3IiYd2+7`ke%A+NsZ23@i^dzTQOw-(VZNl_Lsaj4taU^e;Rr9U3G{wu
+z{Ufc>1_VBRcwopkg?X$p0Ph3A&k;}V#y0BcmF34HQ*Z-#G6*0%pwhu9KY}XH5lKRR
+z?Mjc+Z}WG4m$it-Cm4L`6W$}<YWi{DO3{4p9U5<c%MWo()Bbz(@30ufI{zm`JKfp(
+zSEn|pYZ8b%{&xEv@#L%jtKbmM5%1aW{Q*zN_kH{cAgKQF_$2YfL^sEOd5P@ug{@K7
+zq{L+{N>fLvzVPh`rLdV-`E8!D@{O<hYl)LhYCf?}qE7GsiSEBUe~aFi>&ypn-QViu
+zNUR%G7WmFTl|e)jcX|>$x#)H}j(6=LyL$PFFa_?T7^t@s%sTHsDmHWunU+WoP2sFh
+zi*?S?x_CZJQQ2g>UkGfgN%`1Q)L#53&S*bLs9d3#xy8yizT)!^(o*+2`g*T!x6OO^
+z?e^e^Ucqm_F9qQxknMl0i3GN@iMt6ts}JPWe~IJC*b(mzfwPuqYyz{q^oUJ?_2jWf
+z7B_fF_m$$b?H;f24<tP}<tx`hxo>{$3TAn6YtnqRruy8A)IRuO?|8HpS*nnoKg;s(
+zegRWoK_=-YUB?>Lp04nVAkXccT?n7h))9IMQn>C*_7Xz(cO_l(K=k?vI_iJ5r}X#n
+z-VHYfZwe%P_9K<rx_pvN!iF_~UaoQLyuan-&{q9NMoGrK>Mx@hv%E-g?Fw=W)HA0w
+zwHH4^`Pfs~R@3)Jj3OE*zeVHJ+rBk+6!}D?{-1r-zgF-1-S;{QTF=kz&!|8MR)7oA
+z?yUd0orch>w78%S2n5zSRHf>B2eb*m;k}C6Z>#7dyzfJmO2p%nA-Ckwm;!f`$Bkk;
+zCOK~mp`<n4f0%atxpUU5{&thQy#}Xa?ZuB!I(i)2Y=rE+h?Q@Bo%&nf47K{3WqzzD
+z{GChd{JnO^SG_L<N;;HuL@K-|x_@`H1i4z1Xs<Bg9I86tO$@g-pWq4C1lm!7u?gS%
+z&=?+9(tA7!Ang9h?tQ3QEj06pC~i(;mKHack%h#znpB>Cj`FdmaIIEna?r{*U!`^S
+zJ!HAEj!^UqciQ<~XQyAK%FETlA1R2HAW{%X|7yRl+ArDF4%$tCJ6Z$;@|CD^d5t%`
+zH+%63Cjor-<9OGeJH|>L2RxopfY5n1-nGZGuTt1nll<D{&9(c5z~wE<$DX3{)N{Tb
+ze~s{qG~L96n7ga}?OnQ8XxoA;WZT&n{;edj0;wECAR>X2!Z!>OAxFSB5At$t+jFJ`
+zSmS#UmQvrVup37VA8v;oo@8^t`=8XnAZlO`y}a~T<_0`|1Q67(bl*W_ns#FT*@eqK
+zvu?9u{zBsN7U|)m-rKK>uG-%#{F`PAZcO+^N7zA15q5O3N+S@?Af*TdfY$@10|izJ
+zj1^etdCXXcu+9s=^=C9VqS^pb2&}VR|KIzL1iVu;-n9o)U*T~Ret6snKmf*|sx{)V
+z@s8?mmKG^yZ*89HF9c5KL}L@wKJaZg<GuYNj<=QYODTdk-yyL`XOP+=v8YI)lt9Ud
+zs9ZrvK@tl@1hN#N1}d0BW3mk4z!bXc8AN)fkOFI+KUU4RE9*v_-20FOLIaU<g=lD)
+zVs7@a%MG|s0(jJM0D*J9i;hr{--QumS1*T-znirC8;dMg82spWf{LIh5akMuli#9w
+z<}|WY?j+6hAFGcmdfw}X_ap*~Fgo-%6hxIW$>1RA*a+$H5Xs;Gajk}m70K`rqR5$h
+z?KMoZ!QeB`P?|bMwy=O{X6URSo1Z6NsgvEBAzNIcs5fwhK{$}LAyk@TZ8vMM6Cmtd
+zZu{S2&24$Yh(G|&5sgiv7Z*2i9jtfa_0H3Ne`BKk_-Fv3$VOEMe4_^K1zs=AqZbzt
+zYO_>-pW{C8;zyC?iqG&Xmua0pL*vxjJ;J{kxXaEj{iGjZ3S8boCNb&wIHldYDIY#e
+zX>5$RRv}4a@6^Mff@Tm4!|bBu$A53c)S%*Lzn+kk65{buw1}`yP!S4kKo^Fh(IlH+
+zpmF&!%}bZCDnbeYSS-R9T6GeI+!~=@`|l?We#G44ss%hg1OPba{O%t`p^L5~pT0_`
+zm3P1Ixe&NKqw?$vB)j)vTTNt=qGxVVfAh6X&N5tI`2CzdAkP3tG%`x{#8XtJj*w1H
+z5~nc=i?lh?YE<4pVNuEvNk|kd<uQNs=^OmH7Y(SCXtK^PoGeI{L7IZX09N3fz@ZS8
+z5~_B9^w1Fo@`8om{UUm$j*tpzT_6FAK)yfCfsPh1fnHpAY=j>k7Xs)sYYeu3;cfr!
+z?!O6)8=83}yZ2Ff>N#AV`3XXK#_~75((ylRS)4!o;j#=N1?8!uRG)c{^3)OHN(E^P
+zgw7DHI#O7a62y@pj$%|Kh=n5&n#HEz4;{J6pZUNUY_70Q^1UZ+q2l-Wg*T5;N(B*$
+z!by~INbS(t;PL_|V^~~5G*?0voWlz5Kin`0z!R7(w2m*}F=-+8cn|=9b0oWac7HZ;
+z_ZNgvSB2V#KGK=FCX{03wXgbyqDc~BWc|h(;SU}@muCo|Jav?T55GkD@Dx%2c?%lL
+z2w{noAS%VgN}x=J$m+QHMa<G1B46Rw^*Mg@dxrQkFIsHN4|$G+!!#p4b>s$iX`a9H
+zD+`ndYfu})R)>+bVWPB(D5u!Sw^fr)`@{j`1=$McNx*G@1X%CqCjh-#z|z8_)dKEA
+z9yUe*LqN{@euu5_0XmB;m54@1aVG5ki}UEEh0vbb_4oY3&l0FT|01$l!)8rnTBiBl
+zJ7iZb_|ClT@K;~4M);)!qp?|w(t*Paee7k*hYovrYBh0I`y`$;CW<67Z(wgs)4YBG
+zH#?1NE)$uYR9WU5mLL7zVSe)a%h*gI=#F$(5==wz=@)a%Y{B38rFV%H7$+%Yj7_V!
+z;R)29Lok1nI8o^KwOYTkTO5)*XaeD$cE973Xb$*HR9UH@Y6Iw{#m&zPxSJ1fgV_EW
+zKs)Pi?<68hLi`<yo7XpK_wTCy>HfpGtc8qI^z1DfC%?6c-Gpx!e%orG$`wXG`TMDT
+z;6unr;j$*eXrvNE<rHZ(Zg!f+h4--2mk`VIM8XiK5pfbxs>G}`9Y6L%gZza*Hipf7
+zG0WOa={5;`|M!g{lZ2oBUuQ@Zh{BMqEKtncq;>8LYTsd^NOc6?OMTD;aPM<-z~9?w
+zWDK*k$c_on4}<}h(df9(@t4Yv#ah~=YQNA~sQTQCotgq?3@dNG=7(uUViVN6p5ukw
+zdfQl`eC#Pke(&!io|u4U9oK3h0aZ>BS(D=YIkHo4U~gVQ*@7gENlGzsoRUOPN(3tn
+z%a43&kiYQ9MzJmHGyLu#Z%Tq$)O_zJYk=kF{@E;X9EOfcNm3ier3&(P?z;o?5G3%#
+z6%d8&z-kRyt~?eq2Ddi>wEMFUkE1G8?|6%2ikVxT#vgqZ#<2UBpLz~8Jc4aDkmWLs
+zciuwJ+zK`Q{oeh1h2N|ESi|sleGh{ld)W^JtuG^Rs5nLnM{(gj8n6BiZtf;gq)5s!
+zaa<u*5J!+Gw@Uc`{2v>?r|`F-l)x+*zW0-Z-~>PS%QHj@NF=US#z=6g_aJ>Bf!lt5
+zjN$yOMKv^xY1B6-I@L$q2Las4*xy7afb++V#wR-q$K^SCK6qJO`}}=^u|&gTl#iYW
+zs(*}GT%>j8-O#_k-;1>8c%iG1s#F;J!9PIx*a=*t4p#e=-Xy`?yw37hf1Bd+IigsS
+zR4bvl2Vxn7Ka!MF!E(d#Bi}Q`pZ~EjY_>7sZ^M&-<$J$-03qOK|Jf~)Qi7<K$O?<Q
+zZS>zmlE9M`A`Cq$qQPPG%&jnAa5KKsy%K@itn(S*vv)ko_SFE|X}^^!(cn<X^ouCw
+zZeUxj{)ga#wowWbdu-N1h?vH^Z*{x(ZdMOJsc_9Y>AnMu{m>sI9v#Ehml4jQk{F>2
+zR=)DvG{5;(q$!9iC11@aoELs2iDN+$3CgKprRn&Q?-_g`;cr7JFiVzCfA=8HTK@jO
+zF_dBn&fGy`-ywkxf*Gl5gB0^~h-eGCQ9mHIF98I5DjFW~BecT!>|*xTCY-80M{p0N
+z1BY>WhD=iO8`ET$FK)8%%Z~6*eCCfKOC@Y$#jE_~5@zNmOP~LD=&Kiqt7W3JL?j)t
+z6vXlR!v9A;HOQa;vC#(>{x&=b7{2$r2T?W0-~Uxd9QhPva<|Uv*&zX-^BvUSke{Hu
+zO@$w}GXXe2N!0L&FH4gW(`fkqdYj?=6Hq$#v@e-6fORy_oZ1BSZLRP(y276%xMsu0
+z=SwA;r`}}wmCqsa2FXAbDV!I6wGrWW4<-C<C<$i8@u?5{fB*e|>rD<4u|ooPgijxr
+zl}cyS`*!V@xM2cl&(zrx4}idDR#hrQ)fz6$Z7&w*JB~onCjxLnKv9tF+D$UK+m{!o
+zC9(@=DQ;Z%!#tep)A#E}#)XvFW`okc1B|zYKWibRKt+oB*MFDgFa9P`5)qY4sF3K>
+zEBs09v;8(p_}fqtOr1aig1`T7-3|%d3!!IXRIQQE&2CDIy1RJ*HY(WLR09xTE%DHZ
+zxAhBOerp!yeF02=&xCW9bpN4FCk>ZpG|!$!h7{v|3P0ex=w_|kgkMU5j3btQ^Vev8
+z>s8``s!#M;Bm7Yi{v;BV+BW~E2KmWN5dJoHNZ>vpz&VE+7(~u*Uo&8P5`Y7gx?TOR
+zuk>I2H->0rjAYOL?m&^NS1^n7A?c?d=UNlzHyTx`F#7xdpdVz?Y^)akH@;3XSVLlc
+z+b$(M0X!n%Z)0;w0NTABJHPu_lYrl-)W85TEn)L)TbcpelK`wQtWZJy7g3DvQUCi!
+z07Bq&LAw8tx7D&17)$HoS^Br&R$r@d4rer@Klmd=BV)M6vhUF!sjl$Xs$Te2SNM}C
+z2!GT+;cpKolK0UW@}4BHZitZ3e)w)A;JUZ#G0hkhJ#Ckrwdht0Z7nv6AZz(Nk8PF|
+z@Bo8B?(lxU*sWdpH!!fO@W(7I`bE?}XFp&avNk}n{~%5mh$KPJ&QRQ(?h?&?pR2u4
+zdmpsV?h{gC8+C?W{*-SeUSINk`^qI6U;h%#H(n(f7(ik=f*(bYC_xnY4n9dNC?%4W
+zrhPc!w;*DHP+(i`;Yi?Dy<?IDD8hxbucf_%xAUiL_pi2M;6!gffu38~{zAPZ;M!~L
+z5fVbrx)8$mWw6#_v_|JS07<#b$iBTC`N)S^ID3{i{`Y@DQmx=jzf`n)$m0fyX8UOX
+zVFyq{BmUn~VzUg}NvrG=gut1CWY-~NwdQyKC?>mn;Q<A|bKrIVEtJHynv{<}#o)(Y
+z#<uDR98tMM>(rYpfARCg12ts3s;{&22NH-SNsJf%#={A}H6W{k8`m^9<_#~rP{J%3
+zl-l?~ZYKfXZTPlZVAi=O&cCd4_+Ccfn~KQwbGtgbe-E)d3gHj_Cn5cH8m%#TfwhJ>
+zO{tBIvggDJ_8dRP_~Angj*n3r8{_(^Q=I(&{Tn~IYD>(3jh|y15<p0$tX94HuM~P=
+z9-HU=ud!B=bngK#5lUg}D`eNN^r5@ZI=^cSvRq;4_kJJ38Za6e$LN`xEWh$Oq9h6q
+zKh_a`ZvvF!J_&zGu()jb1AlXxQx^+<^B?Wy#pg@t1w#})C<)L*0(ZN2&QBr<>V2n_
+z_%?Gu&?)w!`*~nX&4FIE-Wr203QVDqk)k#-!pPn|?0fbZ_8dRP@a|od2L}Prd4|a~
+z%QG{K9@x*s(W6{{`)!g+B}`J<9@t(4AcQY*Ef4zeTewlC-DPFtn$5jo3~F$QXl%m!
+z7LtVg=Cp6P@lejcH8wx^W}1x_BcJ>sl8H&&$}&><c3#V$|20I`ATFmU;fSL3gug#(
+ze@FQ1mLL90*ZJDXjB+aYf&cV6zxMNcc=3fTCIRXHzB>ufBkR5Y*d!7ND!ssKC_2wE
+zA&y@j9Ax6qK_;dSv-iYtCXXDUGBk*a6gn@^c}{D28I>f&r4msJMYGBB{33(<4{+_x
+zH~W9R4~gwX007pZY6CtE&03r>nEG;m+i!)m-(+&P&oXQ~|E^qoNEK}z;TPbtjMBlw
+z)IRVbXx0(Jq2h%4S6@M2y+|@pMPav8_`mo@i}4|ab&kcl<p=)Kb|!(%jSdLuyCXQ~
+zFvg(s9A_<Yk}$e&FB69kvHSQj_MA9DZFGb<O|iyMWEpv*>1QmIN|c6%uv)Wt^(r?`
+zo@D0MEHl?{GI#wt`OO=|rII%Twh^`$0krM^+Cax?W|~cGn7-3jC`Gbsua}G{!YnWP
+zJc9>rFSd^GhXpDG41N4%U(ercp^_LgbDiclzvk0>g+r~Y_HUx_4=W1oueloj@BKmo
+zYt{OqnPIg-#W9tk0VY52JbO<ZXJYCwV+Zz=Rx4l~MV56m0+ptuwHnS^nv08Eef^tU
+z`o`Cpe)}Xh-+h;r8`G4IK1FHoew30#gF`-qZQZ6QE)R-rMgZRamp%5sZ8pNs{j&ds
+zSN{iwP{SiZ{ZA=wOyi2Yr|R#%E`047{Ch$`o>7`QO6lMsXf^zB4jjv0`E8^vh|^M-
+z&-ZAAA3&QYn*`bdF92(85Mqsxg0xm+^2ikXo_>nSBU6m++e>w11gR7{&ndEu*7Ay1
+z>&s;lDalq=m^*)->60h9_~ox~>%I3_yndac*+fPWak)%7Fi4^VaVf>-IWkFnkAU__
+z@okbAw9N>>BGU@8ZG#Kp2XFS%{ue&YI35}G9ftB2SW7;0BgAR%`=Zw#zVn_CfD{aT
+z`$t2@p&=@z<QLvUUq0vU{zokQZ9HBi0IM8>Ye_(W5VB*(o1#D$1<pFsYQ?MdQ&Svx
+z{yD}D>}PO%j3`a~=kkKAUiX4rDp9FaD4I<cuV3fZd+%}a%U@yo<VhB;Tp?RoK?q-}
+z9R<7JIe(?DD9|e_B*yq_k`h@i`*61EV>Ig_v3&?2^xv1|3PLHI);|5WzS95DiGX-=
+z4`4wmY@?1@TzG&i!#fMVls=`nG<AgXp()53C@COo(D>RHi6ZHncS;_)@VBvjNuZr4
+za0kbr6P-B;4uRF0BG0hK5TywN<712;IKZx>N7(nw(+usJBq^71!O2(TIXch%&RwhF
+zoTEN7!_{wolj*lla_JjiXXd>#G#3|r$DcSMN)yUML;f3C>jl3p>=0@_nm&3JMc%Zn
+zR4KMuHsE~_fTR<PT?KK6_wN_}!OBv_@5Dl4wZS%<L1k*6>mlJlq$SkQFwR)tW8lWT
+z?=f&+-v8BV=USWJtDKJN)6XF#IBST?DaE;SxcOV8l~C3j^(6T`Lg8;?^GLwYB3z9%
+z$x_ghAtZWQj>GEVBcY|K^y|)9i_ZKmFQlY0JjC9opJMXxVfH=ql(*w+HG~xCEXU+I
+zt(6s26cNQSaT1f&8(e?$EvDaon`>{r#f?*^SiE`_qqYBBnv&N1ICK{T-Wq%R^>_X$
+zu|<JxwTK3Xe9~EaZM%Muz<P3b|FXD!G=Sg$Y){$|LSXaUYXbeuGSr%AXc$$l`ksGL
+zjGmkA+s@xfj5Gz&$SCEhBapXH(jl!TKmBG$=wrzpgn!_X2!9)!O9E?!ex2*GZVd@I
+zoDeu65J;@;s`Us#QZ6&Pe=mEVewtlJr<gc&h{1_*R1~2LAD-(~>*Gq9qS>Opu*meK
+zE6m)S;qq^No@-zDJjNJ=5JYK8QmuM{ch0}8-MAI%Z9ZI<(e4r?($cnb1a2P!z#)`E
+zrX^nhBm^#N`5V{I#){V4|3r~*ZfP{d{A?JLyRqxM(|hd<Sg-yURF0n@u9l&(LX^a~
+z*&Em!SBXmrv2@!~_}l0|3HWQcGYPD5<c04poS#&zwLupd#yX-Tr8YXk?&HVUee5XX
+zhYv9{IZ0ZpVXeWe5%|*J09G4TZr$SAx8C65*S^NJH{Zk@JWg&cs0dT{(U~M2@N*!n
+zy+46p56<}!@}beIjALXR`>56f`J4KW?Lz?06M#rV{k>9{R@0M#Qhk$u1gODb+Ep;7
+zUcZkfBe(y*SR?#G`0`<y#8jq^AdN<Z7=QD^X_U=Lk_wS@k3{$d-ahr3N;rXYIOiQ^
+zuIC<XjwaylNCKT}GvEq?DKxq;I1y1E8e(wQE_R<d!LDP+7}~Xq^6(HsNI%tBYnqFT
+zMCCGZr9vVEjk$Sd&YtD!H^0TDSHI5e`SYyYx`ovmfn%gRMCs6BFa|v~Ml*`AT5tTO
+z-wQ%?*Km7%Cn>Jk^!I)nL;~)k7^vs9k@xQl0-QypsZaQU)$G|fb;%*37&R~m)_6xv
+zec6Zq?pbAc7vZO^`a9oJz!oIq<CG>R5k-bl0+}~4)0chQ?#MgERu%Sq&j3I9M>kLS
+zg%BtyD72-y(xlJ^+fGRpf;du?O9^QbVV&zt{@rvEkimghSga|qxxpDhTCOs(cQ-?O
+z_A@?pgt0>hNe72fae^@xqYbUaC8AO(2z?oy70h3_z>RlLaqW#ax%$m-v3%nOMYD-e
+z%B%I23PMS2*1|3?`ie-ck)^U9{#sw@Th57)L5uA)1{KIs2^Q(kn!cM0V1tsqJv0D;
+z-}U3zM*xiRyHb(&*H&^45#q7VT11>+mX~;tR^N9LeyJoFLuuD;qBKUdR)~`XdvhAO
+zGEbbw#ERQ@{!J8qr6gHaFu&4bWTeJRA3n|po;|?+z2gWRi;Hz$f9oP|zk7u%S7#}u
+z3Ds(fwHD_#(I@b00-<w+wnz~(GC59dau<Vp_A`9o5b4keDk)){B+oUvQAbBPak)ZT
+zt75HV>BdcNz4so|C*R@5sZ-3HIZJDK8GtA)p^}7h&?^1Q;*8gL^wMI7^hF%v^nGhN
+z=V+IkJ8S(hh4B3)w^2#(_8<W8Hd49L@uE3nyS>!<68~=xaIE@dAL~g*uPk$KmRYMt
+z_wKBKa6MJg4k;y-Lx)gUgs?;rw60$y5{4vBNEDRP%@=+V;^FfPbq?$s<FEat|ByfM
+zLm%boqkEy0;5}^s7L4ZF<yk)WTW|3H`d>cBH{LkMK&^sO0&Cr-`2_yio5vX6zl-Yl
+zB<0abL|Q>xNv<u0&d3XmkP%6_hLeicN`vcX&U#P%>G!yK`V95iIh?bIC?-zRp75Lt
+z-g>k8A{^fQYu5cH6K+;CFi3IZ`o<r?JrN=XMbT*qCQB8sVQdo)*f0UyNz3n75D@Sa
+zXWKq?Yaq|U9Qr=pE$4hjmQpxtd~=RQ{T^+`)>Hk%-@=oD3_mOBv;3k;nRI*%X>*hk
+zD3inNG)WSLonKJjbm8|0TUc1(&;IzQ`KiD8N0`_(3Pp}<<=8Cm4m}M8Fnjk5^W*=?
+zr}?oz@}2zRKm85<#((qAF$U5k##q}|60i-yr(P`B|7?YS-~4vaIa#L3TXlp=NMwW(
+zf=pZLdB*fNUgP3dUuEXvB^IY|kvE#4B2-eMJW%sd0_SjcO+0?xC+nk3WG!g-m=pq;
+zmJsx-1st7C$K@HWQlahW?w7pW%>vk{#5}-YkUPEqFki`UpFZ6;{5ymN`$sQ;bHszg
+zT`eQeu&wp-4B8&)_HFEq_gg@8oPBL)niQVcmDMDJBP7)d%4%XIky#zpTp>y$N^zLj
+zvxzo;TlkmjEq?L;`4jxfKlS^d*+MTYA*J+#M%JnQce%zibK*$xlRx<%@Zk>~<q!Vx
+z|Bi*_2IVyAD+x&9uzAc=;x)9)_;>n~lxt;FZdklI!(z)Y({jwsudrexrvLrtSbpnG
+zWOaZfjfv6}YrL<*2Ekt)Nx0KmZU5+7!P`ciXk-+u@$q^o@9?`12GRL5IQ^tTbRqx`
+zCo}7l+x<BKwnr?&c~w=Es(x3J65DFx3f;$WNw`_6dt;oncgQnXU-;K9u(t3E>2p$)
+z^hvAf*eFpFqcFs=KsJ_8CZkkRouM6@>+pkx#X7(E_x>b*@=yH`dT|L?Xrf3V<(*F^
+zgdmC(&OtH1z)K%{j{ozY|5Zw9>{an_p=(Ltn{Tv;h86lg!;MlntgG@|<sH7i{9C;9
+zxzF>pfAWv{($D{W-uS<MlbQKNT8%o9bPOFnL}h4zI8FQ$2%dH5-6BMfz}@!k)_z(4
+z{7ujESE`Tet$hxMZPvZe2NR(0Lv1=?)ceQwAb<{fzQksPNTehh9_~f}8g<-#G;3U|
+z`U||^w|9Rj1yVSY;UVA84~tR)u{=i_+0eRsfS>%MBb(~*TUc!HlmE%5`SCyX`zRI{
+zP*Nf8BKWs`PXTcpQOqy$p^rSv|M)Y1oK{wJ!-n*e1T4mscz*CbesJV>nLd3UfhEnB
+zNh3&OiE<`%OL9nj`!d<_xq!cs_jOti=e!eGO79=44j|LilS@CbYAtUQ<3C{g62NBV
+zOt+64dIGqRbaY>bXdfmlKu-b!DFsm^Nd{`ZzF$Ht98tF7XZ3w*kU#%pn<xB22(ql;
+zz}_)_=5PKHY^#M5;(>2v97pKIMSk>;e-GdP-7m1XR7a`qlIa%-DB&=9%n$zHZvNI!
+z>_IyP%@rb7pd?<Cs#b_fDN<N}uSE|Du-Z@*>k8RA?>UFd^X_ko-lOyp+bsXT7u$mX
+zLK(0~yJ^5K&w47q`h=c3@b-D{a6z~KYHx)fJ@$Y2TS~u>r4k(iP|A@=!@~7>e&o|b
+zn=1U^cmL&;7Jv3ne2T%zQEV%}tIEF-2)wEESN_}&5-GJRQ3(1>0t=c?zg*?7|M)nq
+zg%w2J@+Oos#Fa8p5+iXaUn;Wd{(C#}p}uPP!hIH2A$&S8u4kS5s=@6*4BLYMLd>+=
+zj3Xpa^wSKm7MYe%)dBA%mcG~EgQ$D$jY860i0vIo#Stn}NMT77EH>dszGr~{^p9<R
+zdT&u^Mn`IV=J$UTrypMU!IKJ&7T@u)r}^OXhp0EQ+m72e5(u*hzwf&T_#1y>l-&58
+zJ`&bDF4GtpgkK8L;qzWHzAp$#u`u5W3ClF?u8%$nr|n(KLTrK$;K8x=1ki3qzus%D
+z32?X1KFACFR^47X4{!|8zE0;rxZn#2YPK^(r4sS*5V5c<6$$^*p{xAl4`{4W2<tXY
+z_@$IInmI2#bAZFg_d>Hk_9>&yXg{U-yFc~}tyaG7ar;IBVHV-{emv$cefwpy!r$At
+zS|%PGL|Eg6pSB;S=XtcB&;7jGCSY5Q+l+O$_Mtm__cgkO*!o1E5C>fa=R&^!>YFB1
+z)W1nUA-dpqf6?*wifFxatZzdK2zI~g96~6NO8A%bFHz*oE=vCBQ`7vJ54?wM$u3E3
+z^l~l8s$^-|Y^bnDN`cmf4?J@KnIxEIzRF&IcvwF8{2`Q*cht;o3laXp9$x%l8M|N}
+zVD5n6_a3~0bMSY*c8DkrT9#5+DLt9eqXh_XPWXnw9jq7KY5yof)uF^`?V|zV{l2Zc
+zb`slKQW5eF=MXq&x0DFBjsTobf{6DWT>s_@u#J`Qvro!Mr;hgb8U*B5E_Tl0tR<Z~
+zzV<?c{P$d6*!2Z2sQVTHDCtl_5GhA2A&z{3&%*1k^Cvzj`ExI7Y_59j)Q!P8AQoJ@
+zR`5sv<_*4jvc=fYy{r1HwH(|(4%}Ht9|Yd}Z#lSc47H9QpcmRer6gFYTYm5_Ugw|x
+z%r3t3+sh9&d?btc)YNs{;tW6YuN*=}r27sajX)TX7K{bsz&e3-0_VEAL5Hyke|Mfi
+z_hASrX`OwKAgM%yL%t_vA0dSBovp(;;?Z%Uk+Iu9C?&=9E7(S(|2;78fCrcibbCDY
+zHs{)1jv>?Zj_m5R2AuBzp_Fe8*5|N^&GXK=MHKnsjJ3P}-3Wj{0K&(yrEmxZLWaL1
+zhiNuBIw(LzSQin=`}+>gfrwyk-tf-FoN_8QEYN-Rn>^sLt%Y(bxHe-rf2H8NUaIh5
+zg|z~l;OKCZC^uLUBhv&?fKUQy!CHZIfb*YqJ;s4Q#N7zMZvuX9AK>sc0dYS^c!gcP
+zop0hS#4&QcF=0}LT!f9t(;Yt3Yu;`ETc-hpRLx@cR>*|v6)-?b;>q1UUM(bMX^~=S
+zp?|#q9H11X!$<rvl|tXTK|X!$_J*Uk-Mlsd_@yO-@LLH^I-K+)wondPiWq$QY5v>S
+zV&vospFVyQ)AB<<HVP@hHXSd%P~x}#(O$m)KfTUk-BK+Hw7K)|2_aZmZ1+&?w};su
+z+u4vtdxvMz9s#&exBT)?P4dS+GlZQt_x1e&j1{P);OyKG|JiSjlJ66!3ukD}&ZALi
+z4ca)g_5A{D_}ldgclf*e6?*T9z*&Q;)<_Q=>I|XHE?@LRX#2A6Ji*9PiFkY>m>hy)
+z=9ce3CD+J-5I!uqh0%en^#M4Co}0P-zB-49Ba#D$e6F;L(6hHFZr(s7aTqH3@aGn3
+zN<8`!B8d@kik`XY=K!YZ>T`(O384K*WXA{K`}sKuRsoT~35OaelTIBaNn?KgRDp^k
+ze(#ZKOheu`3793z3(uGMwV&U^5B#OOlYny$r4-+M>jKy!)KK&Xe&<(w^R0^%x|<Pr
+z+cgK_Uv60b$=~q8ujdTWefGdK7F5Y{ZhnaW^3~@lcBKrJQm&tUk78~XBNMc?6vjJB
+zjRRv{FtNK?0JmlJ_qO5+O<TlnMY3y;?+zVBG*6%E-@20mS7_qVQN)2mV8R5dm1T<g
+zIYb=Yb`H^YL~aqb+zBYuI;V858v^Wg0!ER4|2|ddbrF0J&Kl6cgXi2G&T(e~@S3FS
+zwn&ut-xU%Rm_n1!FA|RrlS;$SzjYkDyukN-FvB#&eUX4tpcf1;zHo06u+~v2C%pOY
+z6>eRbWqkKAF2A#|-VdabxFX|AUpq|_$LpE`YlZ)h|KW!a{)*ttMaxgWd4eSu6T5=u
+zlEyR|I2GZLzCBpGsIHyM6$qfMpWL1+zeXE~{P%ELcT>Wp?BBZUI05DAwXM{h&#}dk
+zfbA6q?D_Jd-8#8np%}nrEo`IS@j<A;p$&$8dafgsn087{ox@o|Q3{wW_hX@Dgt3k^
+z5&Z1`w#2{x{1R$Vv9>bxUWg*GiUfwLl6uSCCRoln(lp}A)meW1x86XcC5(CalvZmk
+zqLlL9$xHn1H{PRKO>R4G--O?Qs!GnB%lIq*;|z-}Nvs@&i!j<y)EhWNrvS*>Q2poH
+zFYa$mSQ`p}l#d4FIkxUweRpaN`tTAxRj%Qt-gEtL6}CqrP`fg#)$|X-SwyKqU)v@L
+zZ}T}_bhZoMoMGJ$-}7*5I3X-ZuZrrdz&e380xJ}yp&CE?&u01D7gkV%a??n_S}3J4
+z|HD7|9H!AkM0fYtZv@slM4a+J{FBeIwA3JqR%>v57yk1(f91cw!IDWx$_aS^28qr!
+z#@OKPU(L;(T9{Q|bt9TjSOY;za;A5E^a;)(E55mC?>g`6sJn;2_8@>Z)_UXn4sm;U
+zWrGjf_59sQKUuw*cnzSiWb^YF6xu@JB(6G0tl;N<d7j_cL=v#pQmvNw#<$M#kN@d!
+zplUVr-MohPfYF9%sLE@<`zF8ge|(AIq3WvR^;`JQp3nF%{=qHgmo&-10J%ue#$kn`
+zSYAOlT3DpF_iYae16`-zomS2Up0ls$y1$Fx2-XVvHW2(awif}c62?uqNzP&x7gtw*
+zB^#~&>bbVC+q4&;4KHII#zC>tKwB_QVzk3nhcWmbct7{cbDK;8j=_O4f91dV=X~RL
+z-y$9vqA2da(WTG+E3r7c%%Awb|4(H3>deB;68?o1ixL)H8N%RACXFIrX<)SN2!H#Y
+z_ap)KV1qljltjZLJ^dk9{Gix=JK=gSZX4wP_u@VXV4WO*RqsE<O9=lEv#e7$Ez)+~
+zbf3-vezEAH`)?_G+JWEUcY1#A1_FZ?;QZto>x2(OS+Gd5nOSsUF!<yhR~w=b3A(Vv
+zk>KZkW%EeDM+5v=tRMd4{~fP=?G*9Ih;O910iS@i4y_GpsLH}pgCG8ppX2n|>kL#&
+zohG82Bm6VWuUOv&s1Ufpv7kW-43g~D48}OD6_|F?j}@ylvelu#yFJTxjzG_j->D9D
+z{{4QeIp@9lq8$2M2=8ZbrtP)t)4E=TJH5X??o$KUEcWuYey23k1t(x%d#4K!3bVXS
+zI~Q9f393@-c_3>(zv}z0UP$eXGi;9*V8NoumzF6SEsTsPw8N$~Y+5DD426M6N&fDy
+z%<~(sYz_%n>qyg>#pMRy|A+ot{@MTf>!_g`YOn(M9{X)VXuq^J_|a?$(eMyo{qiZk
+z>-YU_zWmx5h6XEWvq{2#A>*(8!x_KxOF=U;Xc0qoh(bGWN)?uDb`FEY^!m@hKL^+Q
+zY}Q*d>j;H)$fT$EN6N4^`mK42u0y*W=ePFu>v=@ju!P--bNa<&x4ncwDur;aug7&+
+z)>ZkX^qGm==^Wy=_vm@gwd2Y?egG#Fy51z8U%<-P?^;m`!{Zd0_D(HhiIw2*{qp9K
+zfH9VGnvfNSKm8YfkstnpKf~ug|1Go-M8ks}LQsPh)KHaZco2~$y!G}a{%?QbAM*Ww
+z=<o2}`5O!mY_jnGgBcc<ElNU`J9MUT<pEr67+qMbjM2>&`TPP-DDU-er^`EN$M)CT
+z<L~-%eo#k8I02hweP3^zwT|z!&)@0&J7N2D1r`F+sM9Wn=+sU3YluP!$Cze)^}xn~
+z!TUb8qkEG*3HaZ);3wJS1<lJ>NDm&yS&6X%x#u9Q_f8>n@LnaBSV{igFV6$;>6dGm
+zC3|0kW7m?v+B^YcEm5Qxh$H^pZ+?s4_`;jK@cbcO{@62o@VP@A*f)l7j>V-0uf27V
+z-~HNYzWR;#SX^o{JXE1tDQ%wcpAS3#vPDX0<(AwC@=OyS-G_-w=tc{dCbXt6Q!FiG
+zqofmV^;*DM$KRbqV(nWYL$6##B#F-fa9y2cR8-yD#)+Y&L8Mba8j<b}m6C2y>6DTh
+zy1S8-?vj$4p&n9N>FypnXPEc=zrHNinh(It;hcT;zW05u>vs`!HmjJoOyqmUxnolf
+zuC^_QxuDx@v@)R}865Y2L_Z}*#OE^umUp}#FM`}Ff|n%eeD!<$)&UXy0hh$SOjyGY
+z&E`5&d5V{B$jLATAr!`RCBw%_3Q>K*4Fl7ADKg?pQW847qC+_@=35TyBB9zO<PWgZ
+zn&M$WRjN<5C2@&!Q-jV`<Li1);(hgnQ!nG0R{gM@Xa-etHQ&{nUQJ`Y_Fu#3_6mf#
+z8^v~>hR;zTK=eVgVqt|(CE0%DjRJ%{{o#C{1J$Pq9dpmlO1!TX6WzcuYHLT$2PE1|
+z@|?Sn!}l|U_JGB=5Wese6Ei?<&vcS`E}-7Y*Z1Q)5sbWkMgGM<FCO3$>ZP`)4ZBoU
+z-w1uGfAS?c4C5+W!WSB#ZP8Mw=d8gk32Lt`t^AXcH#yM%kpSQF=;W-d5w9xJQN=o?
+z98=Db#dMpzT;UOYA~7GfF_nmlJEwd!kxjXC>6}vNQ;QZ)vAPgT@5p_3!c`hUiJd?_
+z2u`hC1WO~NM%4U?Nv(9^@mtLguNHjA|E;aft)E^@xBDPIV1_ueYu;}%|1y%-bCANi
+zsq=P5bgpX2E^}0(v$1q6miQc!2&wU@TW~2vCKTtDOeM$}$Dm#I6~@2T1~@ZQH<xWV
+zy+-@X0e1<wcnj|~VOmeIXx~n!WD%K9<qfKfL&)MZV5$O6LB+z80a0~E|D!1!#)vwR
+z7!@0#3^ze31-21q4B6mbQ9ux0j{p4?3DeS>zGal<NR%bZEH9clL;7Nvw^c;a!GGar
+zJ%bHIxq^fh*`9%wsT3Bp>Pqj{#KTAMa$}~$WzUxAbAvIKzNZWGcCl`#25~b6$Nz-(
+z@t!fl6N>n<*k4Qe)6{b7spQ5~K>cv51v8v4b*Tv@`ieio(~Xq3|6W}|epM6@-G6ic
+z>9pn5sp&$92|SUtpcQhs*+ENtT$Zjq#WpcIXU;AKp-vwxV1@?<AVzDMf*a(4OB|om
+zTxa&*f3M@*e*aeZw&fG^;nS;4-F01-jn)sOzo{R2;Sa0f>)4mp>K+@|RvsjuUYVq6
+zb8!Q?>@SN%cHs4p$>VK0!nY-1%Kgli3|to6zRnpCag^{E_%cpep3_Hu(B8=Z&{@!G
+zyYIo20?)ffKcs7lXWuM{9vFX%&{@!X86l%&@nZU%ok^XZ<8XMoTMDZATF;mYmftt>
+zij%3iwIWp6ZI?>XIpifuxK}X9KpyRen=SYmFR<7ANx4b(9s@A&U<ckmV>XB1AIwVm
+z&ES}r6!~mQ{I|t4{5!|HanGzC?Bp7cE&EPLw)4^DpYMVG){p)+#F0lw23R4>^O_gO
+zwpL<IRS6acY#veag5!H%l5<?<FM$c|8#1=$YLiGDwOVBV_DlsdTy+bgI?yty+U5FW
+zp6ubPsJ(I`Zn0FOhqEhYd@^W^0Ii5+_sk{t>|rBc;El0jLrt0C34ORRO0he`vkF*c
+zeC>mkpj3*Qt_!gW+faKXCPnwv<ZCKg*fq)&p1Wy$1HJ82!)Q96?EqGS6Z1O<AI;gX
+zqzwVsJ>fnmwR2UKJ-<xOprb6WeZ2<jb@myw6+V9sXhhZL)~w_kk4tv}(^C8=!otd{
+zQs9FsDi%HQ4VSr#s%BM;r6(h~XAT?6Jm1O*$Bb(=Api6@_1=K3kwBsH!}hiKm)Y4U
+zkyD*_QqAYFe2l&p*t&K1vE*oy0<(cn06L(Zq~kfr{pGUbbs)DiODiENij#7*(_>i_
+zBu~2?TAJ!4-E&z)k4LU(!97wZS-pqpd>+!C!@5zUSn`?*29XCJvzELr7^N!Jk$S}O
+z*o-yCmDgvdL&b5-JHI=DQ^k?)+_0AJLumye;wR7iW$Xq%2x@G~8;$$rhKw(FbjTHX
+zA7_5|CL2~oB*WO(CDuqzTu1k(G}N|61a{BTRGMr^Q<OGkatWf_u1|xG1K6*chBPbT
+zCw_OAUk}_}F&#%`Y^crMtq-7NW6ssd>SB=c$lY0Jf>`&&D9fRp(xh`!fVYe56gia>
+z)U_Wsl=<54u4A=-Jm$D0X=upj-cu!maiD+&m^FVTT)+$=jCTcQKCqcFT=?=uP=RvE
+zojtbp^sbHAkrxex2(9VY%10aknbYzp184_v-;B7Jz_L)85>#)`0;8^0f<bap^4mMh
+z%@cWwX&i;VQ(B0G%tE2C2|QjR;}2-#87{6JyL~RXyqQ9ph<lh~S~WzQUv)b6Jy+oF
+z`(AmMCpNfjXWZbR7P>qTkjDh&$KR7xLGrjlrlZ)?5v;6om2S{^SNeu-?4I_sziS&<
+zMA&~fT#=K-5>Lmaicw6t{49QV;o)~bmj)kMHc-;6F4~a1AF465;-)eA`38E%)?=p$
+zNI{>+R5mDX`3%zka2Y&jLfaJyq~+QE(-+Rxfgr?H2<Vk<M6og4`nF*HYc}>uTF5Xc
+zz76mn!kX8-e3aa_eFOg?TMH~*u_@<L+~)$zomk-wtJo+Vx7x)CNhCJ$8cUj0&}kIF
+zajXu$`DKn`RBVq9DBM>ulMx~4#6vs6E)CbE`b4F_ys@oCN0Ld?q~WwXoSx=q_FX-W
+zVmST{e~=dfo%f|s!QMdl&s9IaZ8-9rfIxbc8NP%UXy!shE1|Z_Oh5F6k|4N358!~u
+z4lcVeslBG>F{U8AH>uHhj%M@TjG-YOA`=kie;*s5k0fS#K|$PByMOux*^eMYS4H*8
+z%L$YYl@-F?hp*fME%9b0J&q`Q^3JZ6i>h06IYlyI7muc<5++Iiu&qH)v2i)rv7e|!
+zd8>o2;=YSbfXna4V{^9Ez@*XHNlR+ZEIp;0;({J7-f6K1?i8bck<8*!VQZhCgo}n#
+zQF_YF>!dVMlTG>jPnO60PfBsUo-I@T_Y5lP;{ipIfQJ`2R-x_f-vK&IX@opuJC=e`
+zQC8m9%{D14RXOjf$s@l7gwMbDcJbURg54TL-yM-(VnGgqsIqPd-#d4N0aO+UxqfQ+
+zCCGT;IPK7UirWK_0cpR~F~?Gqo;p>cGL+t-H(#NaTzVO=JDbUnS!TQ(F0W@!A=4)V
+ztR@wk#Lzxij-$fl`nMZDCJ)*urkCKW^-q7snbdX@q%Af&A(6I|s4+^Uu|*A1qJwzJ
+zciC-tQO$+rK?l9>P~Y^n(y)^4t`Ld=6*D$628R+X``NA<fr*rib4e_7kAFY<0(^u;
+zluk8gV4?!~fxHQfwR<<GVC4(j_my@*2_6Ovx~qXb4&GXEhDIy}kfV<fa3O6wK%=UO
+zmXTU3-+hE=-7*(gJQ2&BqyJW-UA{IAaeE2qT{UwG<!~-JGdo&PRn-p9ryKC@C?|qr
+z_{K4>kZ0=~xX@R%LL%vWaQQ%N!FJ)Kpb}dRs9mazYsJ@gd53ullHags$?iTRp<kHv
+zaW<z^cboF5vM+BS8Dx8a&M{*<Od(^G3qH3$%wsOIB2-ozA8BwPi=p8KlgCe#(_+w3
+z03+-*%)s=UH1^+FKD@mAI%sWYX<UVDpv6J)Kd5ovCYu0B%e2p!YuKMZQ?xm2u5<)P
+zk(wlv!j|G|be=Zc4Q$%J5hQ1f)R|aqUO~^~b2<9#(e0u)*O8Qe>jKEeJT=f{?_HRK
+z`|wu!Q+f~^&V2<~n=W|Z!p^?>97E;%V#%jQ!@Y2*P|xMDxy|m4e)o{SX(yC$(nu`@
+zfd#*i-!=ETkYMtC6$ul=#+UiK(ZI{|3HOuv;*4d%UF=gw)eW5@v?*IWCZ8xP+=re3
+zR1y;vp(G}^IPY%w9=!Xj;JxjOD($OPf4RfG{sNmDer$UyMEtzL{R;Gk_H$a_%cayF
+zLWFDz>7>?QY6wmlu`ST*@g+GpX*E_r15WIG=y`R1o_S;*^t9`pQx0@ZCPAI=k{(W6
+zwEEOg%K-mJ#aZ7yy5$0=V&Z0=<L(U{_TvSSVO$LGY~jG*scv#^pF6hGj+ezqEKhYD
+zAc^7lo6!HlofBiF@*GYdPyfqXgOaws=8jHM**xO>t<*1FVS%aghB)Ah)ASr#S-sWE
+zy=1pI&TpfihN2=O4h!Bz|C7cj-xzhM|8?GOj?Y5mL!zSgB4C~H)5FyJ1HFjp!R4vr
+zB$<~g3<NCaflg>RHRR6^f_>)K*w8tG&jH9#t5RA2bM}5|c%&9-XQzE&ixT3-<sO#D
+z;{D2eE;3L0WEe=qIVB3={00bQ19U12j@fg00el0l2G^^2!`wTERu`Ki-qzQsC^a^i
+z754b;l&Z3Yx(3H^O3i1JBAqgi6VSx90L$+^kvYa{2Ni~x#w9D<kEi0$$X*!2vPO-a
+z>f;AK9N+Qaq9K|n=HB&F0i2bO_g4&X+7{^P$r!FjU1isG-U~n)9nu_kh>b+KnTJlm
+z_n)1zMw{}TRwAEh!z35Ig8<3iT`(YFcF5$%yF%b2g6EI6UIECRo9B6bF}u^{>E}oQ
+z#Ear2z(8gn#m)p&FM*yG!z-ga<|V&H<3DJd<R_m<Hi-J5cH5@*90Mow7<%+xB^9&}
+z>iEYbdBN3>+)N~)71_c{AS*Lg{5`_bK)ea7K+NU5c~GO}7wOv|gripR22kix!`3ym
+zroKZ4;V$r_JzVMU<PzMU#Ew)~yb+bN{&#uLw^=AlZ%*u8D~`oeNSZ_fBQvg+v6eGY
+zmK4P~#}?AllbT$jlm?SjX97u38Zzd7%!2VTZyMp(R{_SUbjJpEbBtrUN9&Jb0?12!
+zzH!zfliu*(?KD(h&#|6ST42usznkT>T)q$eOeM?s$6~R>(r~WHGDZHp#nT7FfSS%Y
+z#1+Fg6Zx;{pV>zWi?j5`l$}#am|_g?SL%HWlyjZy&Lf-GXQsEo$~?Fl=b00q^)sGe
+zNqF4Q;zk^4Lo<N#RJ?E9_VI3Ad{b(4ea>AnN)S13gS|fRX>#>4)!!6g{{V71V4acr
+zvUElzLIe!>W6XztV=PaER!uK2c6escBS(00j{~)4maa0Z0auB@6%;|zzy1`OmOwYu
+zLiNg&0i$HHTjiT=%*m-s3KSv6<FKLjhACcVn_iY+V2%IYJMb&&5P}V__T{tTUM9C1
+z4lf)NmwQT2^OgMCpJ~i3W{pq27sbQTk_#r@I$*6ztv?eD!1bh(3rKg)|J&hk$VeP!
+zjt|%jztLoV9Tpkn;(0WRV=>%cA#|7W*N9dl7d`M(i&81v-*2d`K`tr5qG3mvD+{7+
+z8ph{0M9nCY(i&ZC@(Q>#3dN+52tNVmnxuE@lByDoV^4I=W&T@>N&E|w_I0;zzL3xx
+z9L^3cn_F`v>;*huL-Xmto1yqsj$q*r0Q8lf2}zy#%OBHJ&d!s|YHZlYN=)>0Jo{YH
+zc*%l7%?2P49%KZ(&6cM$zhL;3@oTAhTvKu==PS{Q#Cf94I$DN@u`9CR0Jh=A`-e$O
+zDo=&>Up|Ep!3v2hQ~;`B!%99r%jRatNhBjZACGbzr8E?R-VR8`^Sl2IxjWLe3Zn+`
+zmi~GBXG`K@$2pfrQ(nFz81;H)hV|x!NzucZDhIDWc4kY`KaO-8>7LPfXa^3SZJq-*
+z^Y2W^J%$m*#9R1?M(Wve;+Sz3Q~%*hdykOO9p~@Qp$DA%Qxt2(23h~@eKe_ZRee#(
+z6!SXpPX8rpFHkaA^pWM?SiGpnJ}J4Is271=wQ>1qX*R!GQv4lEJY!Q9ML??@r+zPF
+z=CkQuSp@o#G5!8M7x--6Hs7CgYk}>-vGx3Yv_lI!t+;HLA1{vs(+tT&`g`DcnA1d4
+z)5{+U3frmRyG-0!TZ@d0*6v5bM0CJ#pca!etFTQPMEE~T;z4QYN09<TJZp-{)Dv-)
+zcW*<+-U3UDs*Uqa78>GGwx$?I1Q}VQ!(M0pdC&YA_aBASK#wx8v9jnPmCXkVFx{#o
+z2?SFq=_J!jo5tBpw|U+|{XMsvIF@e;YM0*6hupceyMEG!{WZUrReB7dR|TT8TlLS0
+z0$g0=>^S3S&6>ZDurL0CXC$#KJxHjZ=2kn>pXk6G5o#FvWPi>5(s%2@INiTOxYFVC
+zi;kOwl!5jhX_vE;4@-WPu7*litEqW^x*$cSRuWPPA7<6F8zF+HBR>mRk610YL9XQ|
+zp`Bk}Ut<syva~LqW5~((uThE!C3J|!+X?mcpVk}g*A!md3RB+Sv&q9`KJGpc7E$a2
+z)ntyva&5~pXu?q8$h&rT9-?;qM_fnhoax`bIRo9Rfy0_&Vg-_-P5zV%oWD(z%s{T-
+zBbt>D9iVBd)ZO2I{ttHmFx%1+moWm2*&3O2E*l=B=Obj-pA?#(9t{yZgvkU6DLRpE
+zEsP(?!XSLW%A{yj3`$OGFjU_@b<qk$90M!@Vz&^kOnIhE1Dk+rpI(vJC^Eo}92fQ3
+zB>ze3g-h2SHMrFq3C^Dbp1%;omPix08+{_ovhMac0;JZBYW7ncphE16cjc%ORkljD
+zzYIQ@UrosPOC!I})BSl6xZA#3VCbT%+qbrZT(PDT`VUtFtMREkz4hUHbL>L8>HVuZ
+zWwgS+8k634##{jx<Ww#JsYh4zCEwtnk%d<llEgb0Jd=&MTSpAjQ+$nLAHo>FW!q2h
+z(3_+VQ1D!?V%1sv0->an<>t`uLBYpw{=5%K{wBwx%|ha&fGup~(G>1R!pUs%27~f*
+zMg|b4rwCLX0N5Zjrn{E@XajaqakTGr)fsprPp=dow`KHEVWj%G_R2;``G%0-==-<K
+z0zT87D3-!3$WdgR6lSNi1OY3`^}=3kR;gk=23fYP#|zKxj(N04CztS*pt;36U=dNd
+zrSEAm0!m?yNvI0qrk?rBhXTr=8x@pX7%w|{k@kN=*<6S-mrsERT>t>374S$oBk32-
+zsmt~91A$^N_qUpcSBHFRM9N>cUOjgTt6R|eADw$Pgfv~r!!ykT^S@>iWpaPSAKbBJ
+zo>Kp*Wk9?+17c(PpqFIYslI*vCVPJZaKE~7To%4pE{|~^3zMEyO{94(=`kSwxCLtJ
+zQb3H)cYFP&40+`*2)=8Btomm>WTy=E+`4REFrXNi<7rA7^;k0yY5ec^wi~r?Ja;1#
+zEizu(<@wCpz?_uS`#3-(Kp<MbYB;;D>)ez-%+$z6BlQKL)>2^5Oul5=-AQ;b2a_8A
+z3?rY24WJChi6luVKr9g(WPP>&-D~~~7kT&+ofVRy2l3^N;Y+^G^NlaIZMHS-kUL%y
+zG}5n28vpayyvu$&zqOLhN@v`5rMyk5lOM?cV(q%@6C!85$7xQTX5!czY0oyf;kJy}
+z48BA;yMAU}#yS-;>oy9SQz+hcXbytpzY|IMcC-%11YB~IU&6-T0+%Dosb!eg`~}^a
+z-}uX}MEAO7odM{+@s}7r3pu8gx7h3%#|Ld|B|euQGpcn{k}YSZiPg40v&e@65)rqS
+zxC|iLP(gKY5+2AnLR;G%QmC!w(B5-^mg;c1OMaP-2{Zr~Pb7dg_`~I|$&*z63hY8F
+zY0Po2`ljW<>iPC|At6M=-AJH!IUaymTvCRF-iFa@am;?-_5{3abT&><1U{I1u=6$|
+z8wqp(nr!f$!@J?<yE2K1m_gVl1pi&%s29i-l3nB@vYN^dp#m}<MQFZW5sx|RC69e=
+zz!Yio;vWSBf7$luzD@s^La;5GLu&O(_T3UJjQESwP(~DyYFH{k9>v0;-R1GTExT+9
+zNb3zCz1E>2#wREW3uQ0bB-sfU_)s7j>ill%hIP=uqc~jXWijo`U~=4Y5=}J6tiS^k
+zZwWEbCNwoO%kvo~>yrG!>^AJEEr9GtnyXI)d;0K1L8<522aTCIR$JO7!06RveFwc=
+zIDI}hAVxWULX#_>x7}m)b+dGTTc0aGfV0?s2LM*oh6-*I%Gj+o?)*b`>;3tYdRX_d
+zQC9O>BhUKi3(Ik|vBTorNNUJlq1L&+T2;U$y24W_Rk=G=X63J4#E4lmG$Heha5td*
+zjLLcVfw)yDPTKofqB<P<bagtvJXy~x*O~{tn;y<;dwT!+`VaS!OBbYF=y%I73*%bT
+z<dfLnZM!Ex*zSOO2HNaAd8yCqeO!~ryy$J=-dPvcsvY09&LDnA$21V2&pp6YUXRWi
+zEIwq`DK}52vII8d<eQt{p>~=ce7v>NE6S4_3zHk%(MxjJT>pfV%^vrb;^5p*$=H0^
+z1*3JJW?Ah%l}u82Y_!_^w)DRoU4POEdf4Lru~wX{imDreLuj(iX*RKQ^P+Rh%lG_}
+z1nAzC``O1+y}JHLFVys{{*(+pC+si0sXbC1RIS3WToUdoO!9LU>@SED<R&#Tq<`9S
+ze8=74nwKAtm;F2yZa^K`7)DFK-sZZD8yHeq-vIx|YZ+^GrRLKAP<$(fH*ZCCGvsv_
+zIh2g@lR4_4Wh~!E9zU?l8(J^~`C;b6NW@X}Jb0WRG~=nl;NV1pvl<G@J;1J@FqnQF
+zGBH-zKNhxzw&dkU*eY!!9*EZ$m*MKz%S`;-vZOb6i6gBji)g8T7$_Jg>(jiTfJrY*
+zzsoyEu(WOWB*t%Du%I0LG3Ko^y&znB^@S$&M7p`1uw>P`gWcfSz5y}zb^TT}rlR}W
+zZOhb8*zLt%pr5)dk0xY`?i75Bt^$8A9x^(4%F8Au4lUKc@4SeveQ{H1e<RegZohg1
+zbu{`%ON$o6=1q!E;MYf(U|Dd}7QMgr#W4#-C<Ujhly^T#D-7a^-r2R&UEje#N6kh_
+zeYa{ZTuGSYI?<NK@s86RLE`%eP&*$eF|`IZy!}IfnsL}2`2aB=TH0<|x05EFPM?v%
+zoWRMwkvq-p@raWBZb{e)X(}pKy>3u@s*s%Y?}q)|hrI#qh+Zs+gcjU8Z*6M*4=3=Z
+z6(Wb=G#~gg$+Z2q&1*T%hSnFMn2tLFLAPjz8JUui&GWddQ7vyca4*4J{&pho?NMYp
+zN#BDHL(IG7?hos+2qN20a%^!y0-##M=Szx!f_813xC^^Vdbm&(FIe1QdB4?)I{bhi
+zBgDMtL8TPGs@n;6Nn2?C`MC3TaIb##hQ_b^>IOCwuHSeScRj3yDSd0YHvj3%aC4Yh
+z*5`*<=&tv=$l<5^8v^Ws6q;PQ2-O*;7<K^ZC?v#)?iuSw|DOyKmsR8QQ{pft2>|gi
+zECaYwfESQwGTBb;+c{sYK)HBnOAh86Vr}ifZBLY$%Fn+g?hY$I4QZmw|ApS*|GBg(
+zppL<Ip7c3~dCod5g><qyzIvWyY>cuHssXo}wo^Dv{CenvHN#fT5mU+mzV$p}+z{Z-
+z)q^~Lt>Nk5zZ<`Pq!1lB>jwCPdH#XjeDq7hLwS>uBrB|mlD~fUe!czffHE~QGEr}S
+zqigPV68mnDRSp?cyBMHIriGky01hJC{1xM8J}PQ}Y*la#iIzCN3Nh6nK7q6?=}}ZO
+zVK@QZ=m_X?0mU`PtaIM>8W;lhCx^P4W)S1!3!GnQqyS7n7$t++R{#)Z@ObIs7il4l
+z<-4}&n|pD^l#0OWe#!P)&*5^60!>zmsTamf7l;;=@FvN$gNP<b>J!)h2&L6dv^Xp{
+zi{S!5!#4K!ig=aD*|OX}$mwff50H~+&`cYa<NFb9#h&Tlb?86)?t=$tO92c5JrjNW
+zR=GAZceX8jPRk1n@Xy8{rMu*@sazmRh<KOpIsTj-ClOoK*XNBt_q=rjuRs;gP7;(L
+zU=P*QwIdEyNDj16^P=A<qd1uwdBx?d-gNyRujWcug38z$;ZHm@Wp%#$3ylbN+0CKE
+zo7Zj!1f5L`Nj>)eAWtblCICn3^V;~o>xRtL)*E*KfPzks5J{(ibQk-MY2(ZqSUzw<
+zxAE$ARvz*`0-|;XF=~}UgnM51?ohP!pc%3Spc$cvv1ooUm!Dk2{S0|m^|B29s!5Q;
+zxPsQzFczr6qxUM?h_rT=wcD~Q?BjzorPNQC&E<3hJS~xbLd26~_9Hv7>l~Kj??}$1
+zaHPK9n7tXDlz?@^JH4KsQ1kT6#>^i>CfiiBg&Y^8c3Rqt81ffBN;EDnBecStgob(Z
+z1G$<IXAwiyFD;mpQckvfzLdtiP!$6jMULI-V0T}Kg=JA7V4P<BlMApDt&q42anZ{A
+z`crV^Idp(D6@Y8K?)*--?D&1XS03i-gxbB#AChz@<{I$lm~J1e^1qf^GILQDfYeY^
+z*0_I4v61@0_R-ByX*+%%pb&2RF*xc5e;mI3gdS=+JGGYUk#GVxbX2+b)%FVfE{D_e
+z5@Ye9DJ|c(Zu^fa0e!D^Es@w#2nKlqZ_3{s5S}}LY%TY=4x7gW2pfpAOgfPdSJ&b@
+z^E_AuvMZ~0boXMya-ciE8Z5+3T~%V*Kx*fkg70&Lru<aPj!fIHm=wXgB*5l0V7Z0m
+z1`1W|TUTf0r1cwJ58T#80%ziSX6v*5VH>f84~XakYIm~=_)y~TuU0{+4fkR4_HS>E
+z$Cv+%|J&(h>3Nk6;8cH$etf9hk7Dx<=3kpmFVm5}wghNV0Qi*&>Wg7)9<1Wy;w>@}
+zYT4~-2}7=a+zrI;b;)@*7jbT==6lXJ0s+ovCradaHa0oq*w;T>Ou&(i)SF!v{u|Hj
+zbzN?m`LXv&?3V0pbU+ECI-qO&nFYBWI0Z~|J|Gm@!Z8<hW=?W?0xn!&<)9N)I{vE)
+zBh@s1*TnrUj?4~6QhEqr4Mch%fkPSs8Y3d67ELci`BZivC;(;`fME+iIRZXYVuM=K
+zqa|d5o_c_m#;5uVlrW*YbxNGV>JE%zFXovB(0u-$V;jszhX6C9laOtm=*MID59jq~
+z*SK2QDfOCCkDXWc7E?J)joutKnLJ@nU}2^Jf42gVt8n7EP;9gq5eHMJD_wF%RD^O@
+zTf26t#}=g#Ebo$~Aw85j@Ayy2Bu_pY)GK@@`EyBRBEy(&JwcmMlt`%u+-^qx6PZ98
+zds)5KO738*e{!;>eT%?Ra9v>WNU68D!sPxkWunkK$GipkU*7b<=#`$*J+`=2aoMN9
+zSp4tmf3#F(=zka4rh$0#sh(*B^f$U-9|EngaXe{Op1*JxHTUGm!POnN&rVYXAMk%t
+zXs6_fhl)IVU>}kJ?Fh9Y^(hI@Z^!>S5?lZVk{#rUV6il|B$6QYWHpiM6`GAWdH6_v
+zH-NYT9LG{G1OsTh`4Y#CEbvu!t7qqY%Z0DI&pw^|VXTSro)7wdWm1ifP*(9eWz5e4
+z5DpKyKFjuuMZ>WBc(I4{v1Xq9ey%^vX>uiYE^8NajA7KX^2$-(Fd)(e{;mRO#H}6P
+zg$+Ex!tO9oMQZK3y<;u~CYj$?&Vw)`RS4-B#RFTB#YMs)bWFe#A|NZ+$Yvd=+=4ui
+zvVhn%0Y%h-xRm6u@D0%a>Jo4VLq5e@>t*QMP^twJU7n37IjloxZD^a1gH1bki5P(1
+zC7%L-xqK(4{!S=@Ltm_PQJumfY#qpE-&MSH&>!Y8?Gd8-`K8VDu9&ES=<L1M=^<|5
+zZ>+^1vw1Z$Y=-xn2pJSc78_65;}yR&4GDCuFwSqVDEEYuK2Z%c<K!>D)^2d7i6c(7
+zM1Q@fh+<;}o`bOgCxy8@?^r}Yk<4%00w$Hq54IiMLbG-wZt4OCU4tPf3-uviI-7s}
+zt<KsS8kIwTqp3<3?or(}8sjz@@zAguhHh<PL<Epsko3=<h{RP1E51i~l;I}e5vcNk
+z5d=W|u3A0GB+<kJ@s}E(O*?_9<)UR;E=c>!{$ych!G}bo@Auy$GFIbAC*!aWy^px#
+zcWW0cKhbbb*6`7QmXoLMq4MR1sb(qSdTDD8AAr3ir*i<^EAv<>vAwYbM(oytC+@MY
+zI<=TjgdS0ScJWSs-3Bf6GF*L7gUoVa-@C%oL~N2<s8n}oP3>J9KJ5T3(oh|sYt0lM
+zH|xx`{#b^_b4Qz`Ko%V3rkIeQ!wB^W-P(I+ZP&P+=A<EdlrpWiw$1|xtMlnLhwzZ$
+z?qqFcelc-$<2O#P0#s)FF9m~ymJa(kIe}q6Ta0u6e8%)~WFqgv6FqU}>{zQ2)g(XF
+zRAfIjr%HFLF*;$Cdn`R6{>bs*cKVExW=Mg#m;rQAx4OC=`OD7cU2T(1gO8H$27~IW
+zu8vU}+{0NOn)ySTdP)^(SLTa1b3zVUD;?4KIRKX~+|UfIIN<o)>%Wy^?VI^NqnUnS
+zn8R?^W9!b>v%u>oaHp<7Y?L`R)Ka)>^d|AZMY&y`RJh>dw0PjszH<&%kb}?&FavaY
+z&?Tn<yP%?E;-X|Not8Zu#)R(d^#rF-eVAV&HTKU?ize|}{eK^@4-weiawpBVtjYlx
+zO$|Z$1vl2p)r%Kdc$G3vmL!wiM2`w04sU3sevR%?s7?D8;7Usnq1H_E(zQ{yMu61V
+z0N91-WtCpB$Ce#HMGRAGc1nRyLonY+@}s_r2j0#703(WBDPwH-8-_0RdEsQRtmbGA
+zR-u<knVs-W8-A(WItXY`xENtaSJs0_ttfL^0KWBaYxG&idjp6kEhC9m*Q0M+e?X|Z
+zZ+%h<Fs%V==9(ihNj_-P+;jZSrO7c0C07vbO^J+!lkqs{4LOH8f9+si_xLjL1YVq>
+zA)`2g=diI{E>zWALI=F(1H&;h3OjA(6SMpl9reZb1W-NK3iFL|k_kJbOu#m<>8<hF
+zk+g4#&;YP-oYm!6rfs+P=wxesy~k*|X}-^F(WwF%V+X@)Cbf=A{!{f5TF2BD2GFbc
+zI8tDW^GNa6B*q?|EGYi%Q*4vpFVub(-_y<zh%+G?mSnIzcLWk?E37K@BMw4m%SZr!
+zv%8i%ZcaL4Rs^if?tS5q?;L7DVq0!wX}GGQt!Cw(mmg<7YZPK)imiTquOa;&eBsZI
+zTq%0{_epUW`-IE5vV%&F*Y^WTK=pKVT!sC(e#bw3c57!Qo#v`~2+`ZPb~C@VGXkiS
+zV%h2k4~wMh1)MLhDAjG5Ve$d75KPNX$$9*uk0>IMNg+%QBEdv`i(g4QXP-Y6bRTCf
+zqr8Xfhv=J4V`ubHR}=nr((l2XA|M8;3BPhVRJ9rBY~^qF*oTG8&+f*$>Tpe0)6J8B
+z8y!Tn$XS<I(yym{lT_)3wTo7PC9N2~j?U}90)_9>&O`#5?$&N5#eDt4=?!c?rJ(d}
+zzH@dC@G%XI_r~y=!)2UO+{^nSOZ#DVbes5XJ87=V*<oCv=h2r2tWdQI!HfKEppt2w
+zMFu{l_DH(2$%1LZp3JasrS8|_4*&8aA#*@<!<@cto<FIvxsSgS7zH$ESX2@gW0ia5
+zP8C}tdw^YAOSv#5*DZ|N1;^0f><f^`juu>6q|<1`ohTlnns~_57*!vRPjZ2E{(GSb
+z-V-&47?G`-dSWf3pMpaagR6AdB~Pol^KQ!$c}F0!$E)7(>z~TBn}?)&WBLCb^fA3A
+zQ0Fy+&oRMu{Qg|ix=C;M*5fhqEn%m&MOB50*hHuPYNMvVqh4yYOE3BjCZBgq`amno
+z3US3K1sdV%{CqOtn{PJS<DZe;^xk1&U@U-Wd{3FoakTJsdNOMD*uksdOA=;|GLZ~g
+zB$cy>>m{SqR>>7u!}~Mh=X`!Qhhp~QMS|HwguY-6d&~<)&;)?zxRHNLcbBsSC>sD)
+zv=Q675-*nrpsRG)TJ>X>zUnIYU_#d1y)C|A<<Wsh9;F>U6J4%KNMAUsC!q?|&vTtH
+zO%uW!xJI86#+oDG+<mhdB4i&+^BI?|M1f%qWn(wz&LoTa9Q8YI5%Gi1z9V|rurWRs
+zgtR{9Q&IB??~a==#u9crn!4Y<1$Z|_pE~`hx%P-h<WP5<mSjN;WV~+Jl$~_7g7i-L
+zX=4pM9C#YxI&veZWJ>vlzyCr`C8jG}PzfX@g5x0s>$GH6m%&r#()o2f(ZQ+Bk=%AP
+z(Rwvi%Az_3z8*+rL6-yv!;ilHn*ARHQlFa7@<Q@SVtOGgk)*kt^fak=@2AbY{y(bS
+z^86bXE=im=49QN{{JHj7i*ZuhG8`HL^71uQ+isyL`??^a8PObLn{LdWraSl+^%biB
+z9^rc_zqb^hcmoVoJb|F4IkI*g#;0l>N(-OoxzzUaaG3!dAmhpX$SDP&$44@nXiATz
+zCFGsYTGg4{o(|I4X-#7`RxwsAtPT7-dt>|Jt*QzE4NLaIzaP`{&WvRgdn5Ag7gf=k
+z%Qt?K*kL`C%0_jJ>3z2GEfHOYZE|l8UHA7n;;%M9QGU05>jtmR%i3O-?BcC$YDRVK
+zQgjGLG{4=DOfjDJLuxT(fehYzZPL`v!fNI)n^~#o3a?MDfKn?`)JuFiBvOg3tiD$i
+zXo0XxKA{3HVt3uNziuX9+uC)D5@=B6$}_OfW6ERx>^aC~axr?t4Dt_8WpkIhiWFv9
+zre+S(m$E~x;WKX?++q0A1X*wcRk1UwbBfsb{5lDuYd*dW4Q+UsFy7JUMF$1;9w}y@
+zNH@rX2xIcU&;@<By7c;{i(7;(=@+{v4#Z@_HPoVD2|z%GRf;yb4Y&3iAf_S?h-XE!
+zdqA67Y=(v7v!WrIF$Nq<-PSfI-d8Hj)fhW;fP+SRT+dachTDAOfb_kcOx|hVeW&Zb
+zu1Q`(j!Mm#FUVeT(q00}n#5&LAVsN7K69Q}1ed;;Zah;$<2dHx;U^%!w#|1wFeO}?
+z1tpyWUBN911*JBk4Oz?Io_gyYJW&?F>nK6Ev71R=-<2{}nfa_ySX3TUV|S%zT9%Gl
+z!>@y>WRTl_My)7uh}We|-2l9)UpasQ8h9cE_?fvadD$Ufpl$j$wbTbcj3NBievs8v
+zk__Kh&GRw*A~y2!)20fYUd0@OxmQmAb>|gW2&{iqS?}01E^W#4hs8b}981~De}1-M
+z<m+H?;G!&L+RY6J*n<=12Gb{5&O+FP)KM5qENY+hwHJ_oEO$q@xJr*0=0uBrD;QD!
+zY?O#3BTm${oC+<XeS@-|<Kh!->*08_h40h=jLc~7Q-F`|!&Fhf5qH~iMJNf{;qR}y
+z-GqdE%-|d-{;aUQ4K7M`Z^Hre2hau_V+ti5r|xe;v2vMXKFy2<u}N3ja!qLMa8tbg
+znmd6chd1x;W-^-<PJ()D@EP{1IP2qu9QFbIu;6j*+<_eKrT_t!GOI1m<Q0VIS<seu
+z5GeMpS5EAi8s@xbiBrB?rPw;s7@GsMCySSRjXs!B|5gJEn!{H)uNl8^6b-MJPxJqs
+zYM9(;DjRBoDxEhuwroh--5od+p*g&h@AuQx3Yo^xmI<(<3)7sl<qmriM(Mg7jp)9(
+zTO``~`rnBDH~yO$By0NP8`EaT&pu{z5p0c0sd|{IYUG!C{V+!u8<TB0NhEI5a`ew5
+z@0QyHeQE~USABcj>wlV7SKFNSZ}oO1>+lc+a`l*)!1b*twA3lxk}hg#LzH$jZM2d4
+z(#=0z@VNr1cO0R`BFEIZKn88?V2YMjQH>x}!0-8=fD|(D^O5w5FzR>fWFy2c@>?j8
+zTp1@`Q=O2+W`CIWTfSehKOFW$c+YX}Flw-{7>Kk;qBdB4oe2O=`aAw;D!|ToD6se;
+zSaWSJo{hE9Fak*9Fp>?x(BF}oF0Q5Y@aJ@(c9p;$pfw|OA6_G|TCV&<>K0e^SF^t#
+zINJ4&4^clU52scJ^jj8{fD2j%#iH$XX(Mzozk7NiXW`k~Gt8oD)O&zN{<?;1!ZMCk
+zk6&&9DQw~MfJd!|+<Z0;F_gNZ^gM1VkQ5iXnSttYAg1-)4cm_1YgLMcO-CGUu)lW~
+zX1`>W>zZs1GOL-!zJ}9SThbX;`lfq-Ap=56?gbe;lD?B#`lH44-K`p%0cZwG<JzB+
+zzo(i%=RuIhEdq67HuwEY8|hx)B9{~r{1;3P=s>EHLJC94kr!#iRLq}A#i=XzH5MbY
+zLBnoej`JtCA()~Hf|h2L{4J8DW4MBM!l;zQE>23=W)?{((#zSmGFb?NvTfM(uV<Kh
+z%plkqC~V5#=whML7t_$-8_ATcwOy{uMq+oZ+EaV}dVIU}C|I;f{C7ACwn;Gr##ClN
+zPm{w>B#BQ5Z#3d|>`ric*HDXDw|Ge<r!kwTE?i(XyJ?9PdJRrIH_bh44ZrI24y(~g
+zdcB^isaHL$-M+ji^3K5Rw5+gDHqzAac4GEH6!5-wATYc^>&4!8yq@03(ssL;qTQ_$
+zrabOveICe6h=x)SWS`%U5NV;mdm499xqf9VSEWIfmt%@mpj~>D<nof~wJ=XUlfzsx
+zOxV1KwxLRgqXK&RM>RP^Gc**i-wexO%IMqv9Fk@4^3B@^-z#TW8gn~VN00sDOPlq2
+ze5@UvIMJPER{Z9Qo6fS+<_w@;Bj6E&A#D9HAmCvp@iL|KZ4ueCy7szb^HA_&KGTkT
+zK5ogmoH>yAw9g+KyI@^hp6WUYyM*XmyU4TmE2@l~^-luHn-jq;*~j}D5xzA1nJt&)
+z`gMVyTkqzDVz3<Xz}hGx$6zBBDV&CP!XGQeKtV()n<I#ou4^9bp$XE{hev`X$(5wd
+zTMAJz?7|Q4fvXM>>VD1X=5;fV&*UF47h$KrV8UE(?L2P2X;s{mw+(XoE1n%R_SP}~
+zp^jhs-oX_J|LHwfVW12L=68zaACe3RkI#$>ZOt!{rn%<nt5)o9k~uDa6e<QA8V%HO
+zS!TfhGST;?V3WVSgMU0+sknR4zHns-*$@2g@6v#{YIrgqBI714O&>mh)7O|F2VeLr
+zg{!OvY%-p;%%csKnLUQ+T#V`2So_1YbZMywDX0X51CoJ@xwF0I=fpYnlHH*@FAlpF
+z@_yJJUzb)!uPT@b?!2gl^z%cuB>tOSm_^Fy8z6WAXmyWKeQPFX-pZx!Sf8l*A!S`H
+z!fanc+Y3Czc1i|*XBdFd`RfD&ENQbh;rkm4G-03eEgl#PgQAgSB&N+-koyGpXIUQW
+zXi<p&(ZBZd_jduG=zaO3lHgx+5x8<u;XfSebf`%no>`W*R`j)xB#P6%f#M*bsZn@z
+zz2N<_bBi`uG3%CjR=XStWlv9zE?AD#Hl+_b#XYS;W$2b`+uLu2^@ckf{LK8IqjLW3
+z{(Co%m{GXXyRL?|5Emv}bSY`+K54M`Q@gh-)_0rrgB{thq&5C35T3w1Uq^$Mww{tr
+zpx?va>L$XDr+#?{<L3b&w)zoED;HieL2d2okw~=~u;75oQD$hqv$s2IO6`JmmzdCT
+z>UZ7QN=X!9e4hZpdHb<j(u~9V#Gcq1C&VR`C+vEsK?$8`S8aZTLW~xNu}hSg%ISW!
+ztEVL!XvbaA#0}QwQ8%<!pA(!B_Ff1}G!|?|BWV9YAtL>?)iyOTpX}nnPPZ0^uM4h_
+zvywu81M-h7dC9?QFKFT8g(7q1pl^Ltr>umzNxMs$L!aASk8$zZ>Q1uI0%Q}DR|tAr
+zbf0cHlWGtCvAV8B5I%!S6yg(@im{uz;wpI~`SSX|j-Tf$EF8wqFD(m!MZAQ`7TtZs
+zC+`>;8}vTa5eWEf{ML9RCi(nsmO|YsPDopE^v71G^+e#QH=XreWTY@EO>SCjCPYLU
+ze18YWAg)Hze*Uu(KlaVLG9+!ZoHqgX+F{PFj_V{zM!MnXHu|T1tf$oMxCF@cKebGD
+zrf@1s3`Rh3=|_)A4&4?GvPe+?hr;rRe~pG2xJ!zEm%+{zP|zA($nOtc2mskW4}SGX
+zK4yQTJhy|apzkBR<EPk|xUbn1D9{q1fL!v%&lTvpQIQ*(PJT2;V+@^L=7)HX&ht?t
+zcJ%S2aBDoVy}FJheNboir(@Z1`_%UZs@Key87l(1bcfbu12^+3<WyL1X%!Xu=Ztj7
+znk2kKA7^TSH#Gc|>)r@=Si?asMxOP|()Yug3R=!T{bFA!XekpZ-%6?C9bejQx6@%i
+zPvQXXvNS?M4Bk6}Rw{4eE!s`+z&Rvu+7#>J^(|E;6HqI@bT)O<RwS^A7u*}NUPr9%
+zPVh>yJnsH*M|rOgd218@z@OWqt?2c<M?P<2D5Hp@N5NtjK7!7cq`kR9fOBGj<s{<p
+zYB?Zl={&6d`V+Cz{vQ+ZNO#*xtKD40<USAhl=J+Xhct$?w>-V+m9*35uI(AXhS~yt
+z_%%%d`_G@2t1t0iVU9BxcI_S6Ag@2cv|W>%HI^QCmY7PcjU6&-(Sq5=`jbVTb-F2o
+zb7V;Sy%l|MaHe^}M*5T5T{rb3O^%;p|Jd}O_Ih~8^n<jX776921K=-w^^6libg_jw
+z8tlH}q^B0Kn@@I2f_)lMb-)p>^W4POyfNc$e#E(dGs0Ofkv0pvtv-+j!P9~YTDO%U
+z+rlL=P-P0k<c#Wzo#$<-w-$mNF(cWY)^&Ns!^SE%QpabP6^vn%>l8C=XA(G}8uS#{
+z(>SpBGcgsX??nKoies;gw?QIswn9XABHQ@mcL?}w49KAOGB<W{QSwR%Ex-h;S#u+p
+z=Z^G?MWUMqe?fd6Bx?kFA#YUFbiL?(v$cJC)`MsrX>+d@{ch5M2yX3rIJnfxi&kX1
+z@gY2ocGEn&(^5B=egCA(9sZNzd6NB+3;t{`L`c#gk0s4dGITays!c!b^L|KGlxkgE
+z(WuV1Nrr=_!S$Hq{gp5hd77u;XrfFz1cm<aaX~IP_{}$d(q^j|kYn1#4JrBet&&N7
+z(<&O>M21Ghb)yHTP?M1-H!0~S+i%x5G$IU)1PnUKRSH@>k~*dMfOm6cfx3SF7;&|h
+z^MDZP@|kp)*DAa$@DwYE<sMrKXcC9Q{=lvGp5(Q>BxtA!B;p&ID#m#%E`Dh28wW@&
+zPfipyJ-fttwdDylVorVCuagF!59Spwzye8ze55jibE@vvYMnEtJ*~Zm1_V>Te(t<D
+zryJ~t@H(ZLQ#<8B!%FccWuFL{Pl!PIR58cvOa=zNFUL5mAqC>L($s6;k>;;%JJprb
+z(R<g0hRESP(F%rO2iNBrym9snX^yXTqB+(m9~>T-1hd~;xZu=!f*d}12-90lEd%(K
+z(!Xo?tuh-gw8$n#5O1k%x$A#w=Zs^Cpr-M^B78c4@1r_q7}4s!7^rR9ruOR%^q@q_
+z7hH&#`=b?f+2;KB?>f^+AJQ-6c9KPf_r9tf&XqRfIwAK4XtT-&;w|TSeo=MiqY7hi
+zwLYKETNJe=wXAE8Q*xku;9e|BB=zc`URd)t2d2c|)(h6&N%1ZoYn`3o+}Y=VMBfz`
+zKG`3=5^cUWtjUl3pa#REsvE;qvB2r-VtF%Xt^%r?&YXo)Pm89%Y-(j)2i6;@?}_hE
+zex@mPPY;+JOKhppo;WVnJ7pAgUJ!-m4b?PjJscW5b$<D?zUp(ISeuFq-q@j7+I_h>
+zv&(CaRk@xtQ}D~sDmpFS+&^N^XunXUzx{;*uA0LF*MDbTHgedkb$OWl*tr~#+#jxn
+z)h=bzT$1pxb~2DQZf7^Qql;A7IEnPG4QCIb*qs@&J+PN~{pjhST-xojWqj+uYKjUu
+z=-jA@&BVsr<0=9CZr3xkDgpQ1NZ~i2;#E2?KiV%N6<rcqRF)v%Ge8P!6s6~mELrS>
+ze^!`|+&>PaF9ky!l3vSS)75{TTDH>0T^fj4grJwXIITf%I_PgG*}4#(F_pL7b`vwZ
+z)$7cqV7Zb#(+obDtRLn&Pr7Nc3YtctdGgsW_*WMDY#Y$`SKTVRUgn7Jyex|e?iq@N
+zFKmr#hmEbbBxqKSTUkTG)tp*a{)vg$;``EGcT#UT4*F!6qa>Suk$Bd+dtO~rWqHb9
+z>6k6$`?>8t*?n#}bNM#;S&YHea4Stn$E8`PxIGOoSfhrhE1;P-AuAyg7)vTjoehR5
+z^=$@S-Vsn<b1J)BuT=Eeaq#-UHzLN6Im{)6sA|u@)_X*{M|^G=rEW3UX_KGGgQ1<P
+z#5t_$KZfrS&&w?E{`e;sxL{x^vOZ-}OW^f%LwV4?l>2FQ$$^d9;Uu0w?nigVEK|*!
+zcGjvJKuzE9844N>*pI^g^P=^op_p8DoW(3?qO4)9xNac@2PCE7Tw`)35{%7SCF2lU
+zp&cI08O7;oOX^eY7Zfl>s`V_4HuJyH!~Md$!*P~>KbSsvQ4(!LLwKFG8*OD=-C;D)
+zps5@KV+C~nc6&7a-ed`m84M}F3+`D|h$7RsZ>ka!*Jv3;`#=Uu&*GqQU;{Clm#h8=
+zCbwST68)!ySw`-X>|Er}K^Q!jENsHG9ta|uFg<%CU5th@@%0tH7vGV~*!KmS)|VVH
+z&DxlMZiyAl7+axB-(8=yp3T@YcaiL6swfhq^a&Jb7>`0KrsL)CH(`r*q=nip6>3fy
+zzzvgCq0QmmuFe_rA#HyJj~6~`XJ|1hYLRCKXEFDzR1w-oSB?479Q);6(nZ6h&_@uc
+z_~VI9@tIRpm#@l3!DEH=2pKL4N>GrXU}ef!^}HF{Utz{?q0K)?EgQxe`qb^XS*x^7
+zYOB?pB8q<F(*CEpv}114_?+3zD@Y`g#^eG@I~(~!FkwAB!#^`ElX4;BC}wTL9jwAh
+zyNmU2!H^h^pS13*y{)_Q<Sw=9*cJ~R6!*+?F~a!ylPE-6(75`P9RH34+njlWv*bGW
+zdx5Vt7Pi2f|I{e6*jY>Q|NAE<i$eO}mm-lUnGM&do(abHN^%OrGsL+qj!mFHdJFu)
+zKd&T$d6ayWLzd;PvA8eG3C~u29bg#cE(6lT&3HW^hqY8M7riMXr+V8IUNkrpXkO-f
+zzRG;8Q;x(%n|{knl!8J`EOi<V+^Pzzr$lz?Y=ZPjys$jdDQTSF+)RP<J*Nm+<fg1c
+zwrK3d&nah4b0W+2Th*(}SPJ}2ceyh>BBR$u?}=(crh=lFO7}I63(;*bLK>*iR8ZVd
+zx)nDFey)Kkg~`uvv0(Xu`!XbnQ_c=uw^Z98jSE@~8!Z%8tsbhvZdnbZ&$TuFm2)oH
+zM;|gO{{GkxziVH{LVMyHWN7)8D6ptoHoE#0cu4zP;IMSpDL`?Zn(K)wG91Rhh4;S)
+zlu3#kl^YFGH;wPzK2mGspwJ8|P|wQ+_w^uqU~K5{O6+SH1|n<_TJZmWIgj3i`rD<f
+Ut?R9SMFGB471b5$<Sat|590NyUH||9
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/POE2Radar.Overlay/Config/RadarSettings.cs b/src/POE2Radar.Overlay/Config/RadarSettings.cs
+index 6666077..504ed34 100644
+--- a/src/POE2Radar.Overlay/Config/RadarSettings.cs
++++ b/src/POE2Radar.Overlay/Config/RadarSettings.cs
+@@ -25,7 +25,7 @@ public sealed class RadarSettings
+     public int LandmarkClusterGap { get; set; } = 2;
+ 
+     // ── Radar display toggles. ──
+-    public bool ShowMonsters { get; set; } = true;
++    public bool ShowMonsters { get; set; } = false;
+     public bool ShowDistantEntities { get; set; }
+     public bool RememberAbyssMarkers { get; set; }
+     public bool ShowRoomLandmarks { get; set; }
+@@ -48,11 +48,11 @@ public sealed class RadarSettings
+     }
+     public bool BattlefieldAdvisorEnabled { get; set; }
+     public bool BattlefieldReserveSiege { get; set; }
+-    public bool SekhemasAdvisorEnabled { get; set; } = true;
++    public bool SekhemasAdvisorEnabled { get; set; }
+     public string SekhemasProfile { get; set; } = "Balanced";
+-    public bool ShowTerrain { get; set; } = true;
++    public bool ShowTerrain { get; set; } = false;
+     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
+-    public bool ShowPlayerBlip { get; set; } = true;
++    public bool ShowPlayerBlip { get; set; } = false;
+ 
+     // ── Overlay render/present rate (Hz). The overlay redraws + UpdateLayeredWindow-blits at this
+     //    rate; lower = less CPU/GPU tax on the game (the blit cost is proportional to resolution).
+@@ -73,14 +73,14 @@ public sealed class RadarSettings
+     // Dir-qualified so it matches the real marker ("Expedition2/Expedition2Encounter") and not the
+     // transient ".../Objects/Expedition2EncounterCrack" effects. (Plain "ExpeditionEncounter" matched
+     // nothing — the live path is "Expedition2Encounter" with a digit.)
+-    public List<string> AutoNavPatterns { get; set; } = new() { "Expedition2/Expedition2Encounter" };
++    public List<string> AutoNavPatterns { get; set; } = new();
+ 
+     // ── Monster HP bars (world-space nameplates) by rarity.
+     //    Defaults preserve prior behavior: Magic/Rare/Unique shown, Normal hidden. ──
+     public bool HpBarNormal { get; set; } = false;
+-    public bool HpBarMagic { get; set; } = true;
+-    public bool HpBarRare { get; set; } = true;
+-    public bool HpBarUnique { get; set; } = true;
++    public bool HpBarMagic { get; set; } = false;
++    public bool HpBarRare { get; set; } = false;
++    public bool HpBarUnique { get; set; } = false;
+ 
+     // ── Projection calibration (PageUp/Down = scale, arrows = offset, Home = reset). ──
+     public float ScaleMul { get; set; } = 1.0f;
+@@ -99,27 +99,31 @@ public sealed class RadarSettings
+     // Atlas highlight rules: only nodes whose content tags include one of these are drawn in-game (the
+     // point is to surface content the game hides by default). Set live from the dashboard Atlas tab.
+     // Matched case-insensitively against each node's resolved content tags (e.g. "Breach", "Powerful Map Boss").
+-    public List<string> AtlasHighlightTags { get; set; } = new();
++    public List<string> AtlasHighlightTags { get; set; } = new() { "Player Hideout", "Atlas Hideout" };
+     // Tags with the off-screen ARROW enabled: when a matching map is outside render distance, an edge
+     // arrow points toward it (for hunting high-value maps you can't zoom out to). Independent of tracking.
+-    public List<string> AtlasArrowTags { get; set; } = new();
++    public List<string> AtlasArrowTags { get; set; } = new() { "Player Hideout", "Atlas Hideout" };
+     // Tags with NAV-TO enabled: a shortest-hop route line is drawn from the accessible frontier to each
+     // matching map. Independent of Highlight (ring) and Arrow — you can route to a map without ringing it,
+     // or ring without routing. This is the set the auto-router targets.
+-    public List<string> AtlasNavTags { get; set; } = new();
++    public List<string> AtlasNavTags { get; set; } = new() { "Player Hideout", "Atlas Hideout" };
+     // Per-rule ring colour (tag → "#RRGGBB"), so each highlighted map draws in its filter's category
+     // colour in-game (Citadel gold, Boss red, …). Set from the dashboard alongside AtlasHighlightTags.
+-    public Dictionary<string, string> AtlasHighlightColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
++    public Dictionary<string, string> AtlasHighlightColors { get; set; } = new(StringComparer.OrdinalIgnoreCase)
++    {
++        ["Player Hideout"] = "#ffd24d",
++        ["Atlas Hideout"] = "#3dd68c",
++    };
+     // Seeded-defaults guard: false until the atlas rules have been initialized once (either by seeding
+     // the Citadel defaults when nodes are first read, or by any dashboard edit). Stops re-seeding.
+-    public bool AtlasRulesInitialized { get; set; }
++    public bool AtlasRulesInitialized { get; set; } = true;
+     // Separate guard for the built-in "Map Targets" preset (#6). Distinct from AtlasRulesInitialized so the
+     // preset seeds ONCE even on a config from before the preset existed (where RulesInitialized was already
+     // true). The seed is ADDITIVE — it only adds the built-in target names/colours, never clears user rules.
+-    public bool AtlasCastlesSeeded { get; set; }
+-    public bool AtlasOutpostsSeeded { get; set; }
+-    public bool AtlasPlayerHideoutsSeeded { get; set; }
+-    public bool AtlasTargetsSeeded { get; set; }
++    public bool AtlasCastlesSeeded { get; set; } = true;
++    public bool AtlasOutpostsSeeded { get; set; } = true;
++    public bool AtlasPlayerHideoutsSeeded { get; set; } = true;
++    public bool AtlasTargetsSeeded { get; set; } = true;
+     // DEBUG: draw EVERY atlas node (overriding the highlight-only rule) — for offset/coverage diagnostics.
+     // Off by default: normally only nodes matching AtlasHighlightTags (or manually selected) are drawn.
+     public bool AtlasDrawAll { get; set; } = false;
+@@ -134,7 +138,7 @@ public sealed class RadarSettings
+     // common content type (e.g. Breach) is tracked across the whole atlas.
+     public int AtlasAutoRouteMaxHops { get; set; } = 0;
+     // Draw a biome-coloured border around tracked map labels on the open Atlas (richer in-game info). On by default.
+-    public bool AtlasShowBiomeBorder { get; set; } = true;
++    public bool AtlasShowBiomeBorder { get; set; } = false;
+     // Declutter filters (#3): suppress drawing rings/icons/routes on maps in these states. Completed maps
+     // are hidden by default (you've run them); accessible-now maps stay visible. F10 route endpoints are
+     // always drawn regardless. We already skip routing to completed maps.
+@@ -143,7 +147,7 @@ public sealed class RadarSettings
+     // On-node content icons (#5): draw the in-game content art (Breach/Boss/Essence/…) above tracked maps
+     // and above FOGGED/off-screen maps the game isn't drawing icons for (never on already-visible nodes —
+     // the game draws those itself). On by default. Size is the icon height in px before any scaling.
+-    public bool AtlasShowContentIcons { get; set; } = true;
++    public bool AtlasShowContentIcons { get; set; } = false;
+     public float AtlasContentIconSize { get; set; } = 26f;
+     // Route chevron spacing (#4): gap between the directional arrowheads drawn along a route, as a multiple
+     // of the chevron size (higher = more spread out). Mirrors the GameHelper2 Atlas plugin's RouteArrowSpacing.
+@@ -152,40 +156,40 @@ public sealed class RadarSettings
+     // (Citadels, Halls, Uniques, Expedition) recolours together. Seeded with sensible defaults once
+     // (AtlasGroupsSeeded). A node in a group draws in the group colour when it has no per-rule colour.
+     public List<AtlasMapGroup> AtlasGroups { get; set; } = new();
+-    public bool AtlasGroupsSeeded { get; set; }
++    public bool AtlasGroupsSeeded { get; set; } = true;
+ 
+     // One-time guard: false until the default "Abyss Lightless (Void)" monster display rule has been
+     // seeded into display_rules.json. Set true after seeding so a user who deletes the rule keeps it gone.
+-    public bool AbyssRuleSeeded { get; set; }
++    public bool AbyssRuleSeeded { get; set; } = true;
+ 
+     // One-time guard: false until the curated icon glyphs have been applied to the stock display rules
+     // (Skull/Crown/Chest/MapPin/…). The migration only retouches rules still on their OLD default shape,
+     // so user customizations are preserved; set true afterward so it runs at most once.
+-    public bool IconDefaultsApplied { get; set; }
++    public bool IconDefaultsApplied { get; set; } = true;
+     // v2 guard: re-runs the icon migration with separator-insensitive name matching (the v1 pass missed the
+     // rules whose names contain "·" due to a code-point mismatch) and the monster Magic/Rare glyphs.
+-    public bool IconDefaultsApplied2 { get; set; }
++    public bool IconDefaultsApplied2 { get; set; } = true;
+     // One-time guard: removes the stale legacy "watched" Diamond rules that duplicated (and shadowed) the
+     // mechanic rules, gates Ritual/Breach/Essence to Object/Other so they can't tag league monsters, and
+     // reskins the remaining navigation-POI diamonds. Set true afterward so it runs at most once.
+-    public bool RuleCleanupV1 { get; set; }
++    public bool RuleCleanupV1 { get; set; } = true;
+     // One-time guard: gives the non-monster mechanic/special rules a default in-game LABEL where they had
+     // none (Strongbox/Essence/Shrine/Transition/chest rarities), so the marker shows text, not just an icon.
+-    public bool MechanicLabelsV1 { get; set; }
++    public bool MechanicLabelsV1 { get; set; } = true;
+     // One-time guard: broadens the ground-item category set from the old {Uniques,Runes,Essences,Currency}
+     // to the full high-value set, now that non-uniques actually price + draw.
+-    public bool GroundDefaultsV2 { get; set; }
++    public bool GroundDefaultsV2 { get; set; } = true;
+     // One-time guard: bumps the monster Magic/Rare/Unique rule sizes — the detailed Fang/Claw/Skull glyphs
+     // need ~1.5× the size the old flat shapes used to be legible at radar scale.
+-    public bool IconSizesV1 { get; set; }
++    public bool IconSizesV1 { get; set; } = true;
+     // One-time guard: folds the built-in tracked-tile rules (DisplayRules.BuiltInTileRules — currently the
+     // WaygateDevice waygate) into existing display_rules.json configs. Additive; set true after seeding so a
+     // user who deletes the rule keeps it gone. Fresh configs get them via DisplayRules.BuildDefault.
+-    public bool BuiltInTileRulesSeeded { get; set; }
+-    public bool CampaignRulesV1 { get; set; }
+-    public bool SupplyChestRuleSeeded { get; set; }
+-    public bool SupplyChestPathMigrated { get; set; }
+-    public bool SupplyEstimateRuleSeeded { get; set; }
++    public bool BuiltInTileRulesSeeded { get; set; } = true;
++    public bool CampaignRulesV1 { get; set; } = true;
++    public bool SupplyChestRuleSeeded { get; set; } = true;
++    public bool SupplyChestPathMigrated { get; set; } = true;
++    public bool SupplyEstimateRuleSeeded { get; set; } = true;
+ 
+     // F8 saves the user's choice across launches. Normal launches use this default when no choice is saved.
+     public bool AutoFlaskEnabled { get; set; } = true;
+@@ -221,7 +225,7 @@ public sealed class RadarSettings
+ 
+     // ── Ground-item value overlay (unique drops): name + price over the loot icon, border if above value. ──
+     public GroundItemSettings GroundItems { get; set; } = new();
+-    public bool GroundForgemarksSeeded { get; set; }
++    public bool GroundForgemarksSeeded { get; set; } = true;
+ 
+     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
+     public HoverPriceSettings HoverPrice { get; set; } = new();
+@@ -499,7 +503,7 @@ public sealed class MonolithSettings
+ /// </summary>
+ public sealed class CurrencyExchangeSettings
+ {
+-    public bool Enabled { get; set; } = true;
++    public bool Enabled { get; set; } = false;
+     public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
+     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
+ }
+@@ -531,8 +535,8 @@ public sealed record ExpeditionSettings
+     public bool ShowPlannedCircles { get; set; } = true;
+     public bool ShowPlacedCircles { get; set; } = true;
+     public bool MergeOverlappingCircles { get; set; } = true;
+-    public bool ShowPathInWorld { get; set; } = true;
+-    public bool ShowPathOnMap { get; set; } = true;
++    public bool ShowPathInWorld { get; set; } = false;
++    public bool ShowPathOnMap { get; set; } = false;
+     public bool ShowWarningRemnants { get; set; } = true;
+     public bool HideNavPathsInExpedition { get; set; }
+     public string CalculateHotkey { get; set; } = "F5";
+@@ -660,11 +664,7 @@ public sealed class GroundItemSettings
+     public bool AnchorValuesToTags { get; set; } = true;
+     // Which item-value category GROUPS get a ground label (see RadarApp.CategoryGroup). Default: uniques +
+     // the high-value stackables. Empty list ⇒ nothing shows.
+-    public List<string> Categories { get; set; } = new()
+-    {
+-        "Uniques", "Currency", "Forgemarks", "Runes", "SoulCores", "Essences", "Fragments",
+-        "UncutGems", "Delirium", "Tablets", "Idols", "Abyss", "Ritual",
+-    };
++    public List<string> Categories { get; set; } = new();
+ }
+ 
+ /// <summary>Optional local build-fit hints while inspecting rare gear.</summary>
+@@ -683,7 +683,7 @@ public sealed class RareScoringSettings
+ /// item shows.</summary>
+ public sealed class HoverPriceSettings
+ {
+-    public bool Enabled { get; set; } = true;
++    public bool Enabled { get; set; } = false;
+     public bool ShowItemInspection { get; set; }
+     public double HighlightMinEx { get; set; } = 10.0;   // emphasize the chip when the (stack) value ≥ this many Exalted
+ }
+@@ -701,17 +701,17 @@ public sealed class RadarStyles
+     public IconStyle MonsterUnique { get; set; } = new("Skull",    "#FF7300", 1.00f, 8.0f);
+ 
+     // Other entity categories.
+-    public IconStyle Player        { get; set; } = new("Person",  "#4DF2FF", 1.00f, 3.4f);
+-    public IconStyle Npc           { get; set; } = new("Chat",    "#FFD933", 0.95f, 4.2f);
+-    public IconStyle ChestRare     { get; set; } = new("Chest",   "#FFD926", 0.95f, 5.0f);
+-    public IconStyle ChestUnique   { get; set; } = new("Crown",   "#FF7300", 0.95f, 5.5f);
++    public IconStyle Player        { get; set; } = new("Person",  "#4DF2FF", 1.00f, 3.4f) { Enabled = false };
++    public IconStyle Npc           { get; set; } = new("Chat",    "#FFD933", 0.95f, 4.2f) { Enabled = false };
++    public IconStyle ChestRare     { get; set; } = new("Chest",   "#FFD926", 0.95f, 5.0f) { Enabled = false };
++    public IconStyle ChestUnique   { get; set; } = new("Crown",   "#FF7300", 0.95f, 5.5f) { Enabled = false };
+     public IconStyle ChestMagic    { get; set; } = new("Chest",   "#7AA2FF", 0.90f, 4.2f) { Enabled = false };
+     public IconStyle ChestNormal   { get; set; } = new("Chest",   "#C8C8C8", 0.85f, 3.8f) { Enabled = false };
+-    public IconStyle Transition    { get; set; } = new("Stairs",  "#66FF99", 0.95f, 5.0f);
+-    public IconStyle Poi           { get; set; } = new("MapPin",  "#8CBFFF", 0.80f, 3.6f);
++    public IconStyle Transition    { get; set; } = new("Stairs",  "#66FF99", 0.95f, 5.0f) { Enabled = false };
++    public IconStyle Poi           { get; set; } = new("MapPin",  "#8CBFFF", 0.80f, 3.6f) { Enabled = false };
+ 
+     // Tile landmarks (shape marker + text label at the group centroid).
+-    public IconStyle Landmark      { get; set; } = new("Diamond", "#F259F2", 1.00f, 5.0f);
++    public IconStyle Landmark      { get; set; } = new("Diamond", "#F259F2", 1.00f, 5.0f) { Enabled = false };
+ 
+     // Metadata-matched overrides (first enabled match wins). Seeded with common PoE2 mechanics.
+     public List<MechanicStyle> Mechanics { get; set; } = new()
+diff --git a/src/POE2Radar.Overlay/Overlay/Native/OverlayNative.cs b/src/POE2Radar.Overlay/Overlay/Native/OverlayNative.cs
+index 2ce2474..3cf161d 100644
+--- a/src/POE2Radar.Overlay/Overlay/Native/OverlayNative.cs
++++ b/src/POE2Radar.Overlay/Overlay/Native/OverlayNative.cs
+@@ -297,6 +297,10 @@ internal static partial class OverlayNative
+     [DllImport("user32.dll")]
+     public static extern nint LoadIconW(nint hInstance, nint lpIconName);
+ 
++    /// <summary>Extracts the first icon embedded in an executable (the ApplicationIcon resource).</summary>
++    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
++    public static extern uint ExtractIconExW(string lpszFile, int nIconIndex, out nint phiconLarge, out nint phiconSmall, uint nIcons);
++
+     [DllImport("user32.dll")]
+     public static extern nint CreatePopupMenu();
+ 
+diff --git a/src/POE2Radar.Overlay/Overlay/OverlayWindow.cs b/src/POE2Radar.Overlay/Overlay/OverlayWindow.cs
+index 6dcce13..484e609 100644
+--- a/src/POE2Radar.Overlay/Overlay/OverlayWindow.cs
++++ b/src/POE2Radar.Overlay/Overlay/OverlayWindow.cs
+@@ -94,6 +94,20 @@ public sealed class OverlayWindow : IDisposable
+     /// <summary>Add a system-tray icon so users have an obvious way to quit (right-click → Exit).</summary>
+     private void AddTrayIcon()
+     {
++        // Use the app's embedded icon (ApplicationIcon) instead of the generic system application icon.
++        nint trayIcon = 0;
++        try
++        {
++            var exe = Environment.ProcessPath;
++            if (!string.IsNullOrEmpty(exe))
++                OverlayNative.ExtractIconExW(exe, 0, out trayIcon, out _, 1);
++        }
++        catch { /* fall back to the system icon below */ }
++        if (trayIcon == 0)
++            trayIcon = OverlayNative.LoadIconW(_hInstance, OverlayNative.IDI_APPLICATION);
++        if (trayIcon == 0)
++            trayIcon = OverlayNative.LoadIconW(0, OverlayNative.IDI_APPLICATION);
++
+         var nid = new OverlayNative.NOTIFYICONDATAW
+         {
+             cbSize           = (uint)Marshal.SizeOf<OverlayNative.NOTIFYICONDATAW>(),
+@@ -101,7 +115,7 @@ public sealed class OverlayWindow : IDisposable
+             uID              = 1,
+             uFlags           = OverlayNative.NIF_MESSAGE | OverlayNative.NIF_ICON | OverlayNative.NIF_TIP,
+             uCallbackMessage = WmTrayCallback,
+-            hIcon            = OverlayNative.LoadIconW(0, OverlayNative.IDI_APPLICATION),
++            hIcon            = trayIcon,
+             szTip            = "POE2Radar — right-click to Exit",
+             szInfo           = "",
+             szInfoTitle      = "",
+diff --git a/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj b/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj
+index 0f4c554..20ca689 100644
+--- a/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj
++++ b/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj
+@@ -13,6 +13,7 @@
+     <!-- App version — bump per release and tag the repo to match (vX.Y.Z). UpdateChecker compares this
+          to the latest GitHub release/tag so the user is told when they're out of date. -->
+     <Version>0.21.0</Version>
++    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+   </PropertyGroup>
+ 
+   <ItemGroup>
+diff --git a/src/POE2Radar.Overlay/RadarApp.cs b/src/POE2Radar.Overlay/RadarApp.cs
+index 3c04955..224ea43 100644
+--- a/src/POE2Radar.Overlay/RadarApp.cs
++++ b/src/POE2Radar.Overlay/RadarApp.cs
+@@ -3026,6 +3026,18 @@ public sealed class RadarApp : IDisposable
+         var nodes = _inGameStateForApi != 0 ? _atlas.ReadNodes(_inGameStateForApi) : new List<Poe2Atlas.AtlasNodeLive>();
+         var d = _atlas.Read(_lastAreaInstance, nodes);
+         var vis = nodes.Where(n => n.Visible).ToList();
++        var hideouts = nodes.Where(n => n.Kind == Poe2Atlas.PlayerHideoutKind || n.Kind == "Atlas Hideout" || !string.IsNullOrEmpty(n.Reward)).ToList();
++        var hideoutHops = new Dictionary<(int, int), int>();
++        if (hideouts.Count > 0)
++        {
++            // Fewest maps to run from the accessible-now frontier — same primitive as auto-routing.
++            var hopSources = nodes.Where(n => n.Accessible).Select(n => n.Grid).ToList();
++            if (hopSources.Count == 0 && _atlas.CurrentNodeGrid() is { } curGrid && _atlas.GraphHas(curGrid)) hopSources.Add(curGrid);
++            var hopGoals = hideouts.Where(h => !h.Completed).Select(h => h.Grid).ToList();
++            if (hopSources.Count > 0 && hopGoals.Count > 0)
++                foreach (var kv in _atlas.RoutesFromSources(hopSources, hopGoals))
++                    hideoutHops[kv.Key] = kv.Value.Count - 1;
++        }
+         return new
+         {
+             located = d.Located,
+@@ -3100,8 +3112,35 @@ public sealed class RadarApp : IDisposable
+                     unlocked = n.Unlocked, visited = n.Visited, visible = n.Visible,
+                     accessible = n.Accessible, completed = n.Completed, kind = n.Kind,
+                     x = (int)n.X, y = (int)n.Y, map = n.MapName, code = n.MapCode,
+-                    gridX = n.GridX, gridY = n.GridY, tags = n.Tags,
++                    gridX = n.GridX, gridY = n.GridY, tags = n.Tags, reward = n.Reward,
++                }),
++            // Player hideouts with their reward (Mageblood, Headhunter, …) and the fewest maps to run
++            // from the accessible-now frontier (null when unreachable/done). Sorted closest first.
++            hideouts = hideouts
++                .OrderBy(h => hideoutHops.TryGetValue(h.Grid, out var hp) ? hp : int.MaxValue)
++                .ThenBy(h => h.Reward ?? "")
++                .Select(h => new
++                {
++                    el = ((long)h.Element).ToString(),
++                    gridX = h.GridX, gridY = h.GridY, map = h.MapName, code = h.MapCode, reward = h.Reward,
++                    type = h.Kind == "Atlas Hideout" && string.IsNullOrEmpty(h.Reward) ? "atlas-map" : "player",
++                    unlocked = h.Unlocked, visited = h.Visited, accessible = h.Accessible, visible = h.Visible,
++                    hops = hideoutHops.TryGetValue(h.Grid, out var hh) ? hh : (int?)null,
+                 }),
++            // Distinct hideout reward names (+ count) — selectable as highlight/route targets like content.
++            allRewards = nodes.Where(n => !string.IsNullOrEmpty(n.Reward)).GroupBy(n => n.Reward!)
++                .OrderByDescending(g => g.Count()).Select(g => new { tag = g.Key, count = g.Count() }),
++            // Diagnostics for the runtime-discovered HideoutRewards row/table offsets.
++            hideoutDebug = new
++            {
++                offsetsDiscovered = _atlas.HideoutOffsetsDiscovered,
++                tableFound = _atlas.HideoutTableFound,
++                rowOffset = $"0x{_atlas.HideoutRowOffset:X}",
++                tableOffset = $"0x{_atlas.HideoutTableOffset:X}",
++                rowTextOffset = $"0x{_atlas.HideoutRowTextOffset:X}",
++                total = hideouts.Count,
++                withReward = hideouts.Count(h => !string.IsNullOrEmpty(h.Reward)),
++            },
+         };
+     }
+ 
+@@ -3308,6 +3347,7 @@ public sealed class RadarApp : IDisposable
+             if (set.Count == 0) return null;
+             if (!string.IsNullOrEmpty(nd.MapCode) && set.Contains(nd.MapCode)) return nd.MapCode;
+             if (!string.IsNullOrEmpty(nd.MapName) && set.Contains(nd.MapName)) return nd.MapName;
++            if (!string.IsNullOrEmpty(nd.Reward) && set.Contains(nd.Reward)) return nd.Reward;
+             if (nd.Tags is { Count: > 0 }) foreach (var t in nd.Tags) if (set.Contains(t)) return t;
+             if (!string.IsNullOrEmpty(nd.Kind) && nd.Kind != "Normal" && set.Contains(nd.Kind)) return nd.Kind;
+             // maps.json classification (#7): type (e.g. "unique") + cross-cutting tags (lineage/arbiter),
+@@ -3369,11 +3409,13 @@ public sealed class RadarApp : IDisposable
+             var label = matched ?? (isTracked || isNav || isArrow
+                 ? (n.Tags is { Count: > 0 } ? n.Tags[0] : (string.IsNullOrEmpty(n.MapName) ? null : n.MapName))
+                 : null);   // icon-only fogged marks carry no label (icons alone)
++            // A matched hideout shows its reward name on the ring/label (e.g. "Mageblood").
++            if (!string.IsNullOrEmpty(n.Reward) && (isTracked || isNav || isArrow)) label = n.Reward;
+             string? color = matched != null && _settings.AtlasHighlightColors.TryGetValue(matched, out var c) ? c
+                 : (groupColor != null && !string.IsNullOrEmpty(n.MapName) && groupColor.TryGetValue(n.MapName, out var gc) ? gc : null);
+             // Route to NAV tiles that aren't already done — independent of the ring/arrow toggles.
+             if (isNav && !n.Completed) { trackedGrids.Add(n.Grid); gridColor[n.Grid] = color; }
+-            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow, isNav, n.Element, contentIcons, n.Visible));
++            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow || selected, isNav, n.Element, contentIcons, n.Visible));
+         }
+ 
+         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────
+diff --git a/src/POE2Radar.Overlay/Web/DashboardHtml.cs b/src/POE2Radar.Overlay/Web/DashboardHtml.cs
+index baaae1d..ef29b2b 100644
+--- a/src/POE2Radar.Overlay/Web/DashboardHtml.cs
++++ b/src/POE2Radar.Overlay/Web/DashboardHtml.cs
+@@ -491,6 +491,8 @@ internal static class DashboardHtml
+               <button class="chip" data-preset="bosses">Bosses</button>
+               <button class="chip" data-preset="towers">Towers</button>
+               <button class="chip" data-preset="uniques">Uniques</button>
++              <button class="chip" data-preset="hideouts">Hideouts</button>
++              <button class="chip" data-preset="mageblood">&#9733; Mageblood</button>
+             </div>
+ 
+             <!-- display options (#3 declutter / #5 content icons) — persisted via /api/settings -->
+@@ -511,6 +513,7 @@ internal static class DashboardHtml
+               <button class="chip" data-group="Kind">Kind</button>
+               <button class="chip" data-group="Type">Type</button>
+               <button class="chip" data-group="Content">Content</button>
++              <button class="chip" data-group="Reward">Reward</button>
+               <button class="chip" data-group="Map">Map</button>
+               <span style="flex:1"></span>
+               <button class="chip" id="atlasHlSelOnly">Active only</button>
+@@ -523,6 +526,20 @@ internal static class DashboardHtml
+             </div>
+           </div>
+ 
++          <!-- Hideout rewards: every live PlayerAtlasHideout node with its reward and map distance. -->
++          <div class="card" style="grid-column:1/-1">
++            <h3 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">Hideout rewards
++              <span class="tag" id="hideoutsStatus">&mdash;</span>
++              <span style="flex:1"></span>
++              <input type="search" id="hideoutFilter" placeholder="filter reward (e.g. Mageblood)" style="width:220px">
++              <label style="font-size:12px" title="Show only hideouts the game still hides under fog"><input type="checkbox" id="hideoutFogOnly"> fogged only</label>
++            </h3>
++            <div id="hideoutsList" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:6px">
++              <span class="hint-row" style="padding:8px;display:block">Open the Atlas in-game + Refresh to read hideouts.</span>
++            </div>
++            <div class="hint-row" style="margin-top:8px">Maps to run = fewest hops from the accessible-now frontier over the Atlas connection graph. Click a row to highlight it in-game; when it is off-screen the overlay draws an edge arrow pointing at it. Atlas Hideout map nodes (Felled / Shrine / Canal / Limestone) are listed even while locked/fogged; Player Hideout reward nodes appear only when the server has placed them on your atlas.</div>
++          </div>
++
+           <!-- #7 colour groups: a named set of map names that all draw in one ring/label colour. -->
+           <div class="card" style="grid-column:1/-1">
+             <h3 style="display:flex;align-items:center;gap:10px">Map colour groups
+@@ -1673,10 +1690,12 @@ function renderAtlas(){
+   const st=$('#atlasStatus'); const nd=d.nodes;
+   if(!(nd&&nd.total)) st.textContent = d.note || 'atlas closed — open it in-game + Refresh';
+   else st.textContent = nd.total+' nodes · '+nd.hasContent+' with content · '
+-        +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters';
++        +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters'
++        +' · '+(d.hideouts?.length||0)+' hideouts';
+   // Seed active rules from the overlay (once): tracked + arrow sets. Then render the filter table.
+   if(atlasHl===null){ atlasHl=new Set((d.highlightTags||[]).map(t=>t.toLowerCase())); atlasNav=new Set((d.navTags||[]).map(t=>t.toLowerCase())); atlasArrow=new Set((d.arrowTags||[]).map(t=>t.toLowerCase())); }
+   renderAtlasHighlight(d);
++  renderHideouts(d);
+ }
+ // Biome index → friendly-ish label (best-effort; index is the ground truth).
+ const BIOMES=['Grass','Sand','Swamp','Forest','Snow','Stone','Volcanic','Coast','Cave','Vaal','Water','Desert','Special'];
+@@ -1688,7 +1707,7 @@ const biomeName=i=>(i>=0&&i<BIOMES.length)?BIOMES[i]:('biome '+i);
+ function catContent(t){ const s=t.toLowerCase(); if(/not shown|\[dnt\]/.test(s))return'Hidden'; if(/boss/.test(s))return'Boss'; if(/influence/.test(s))return'Influence'; return'Mechanic'; }
+ function catMap(t){ const s=t.toLowerCase(); if(/citadel/.test(s))return'Citadel'; if(/tower/.test(s))return'Tower'; if(/temple/.test(s))return'Temple'; if(/vaal/.test(s))return'Vaal'; return'Map'; }
+ // Per-category colour (badge tint).
+-const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
++const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d','Atlas Hideout':'#3dd68c',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b',Reward:'#ffd24d'};
+ function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:'+c+'26;color:'+c+';border:1px solid '+c+'66">'+esc(cat)+'</span>'; }
+ // Build the unified filter list (content + map) with {title,count,cat,group}.
+ function atlasFilterRows(d){
+@@ -1698,6 +1717,8 @@ function atlasFilterRows(d){
+   // Type rows (#7): maps.json type/tags — unique / lineage / arbiter. One-click route-to-all-of-a-kind.
+   (d.allDataTags||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Type',cat:'Type'}));
+   (d.allTags||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Content',cat:catContent(t.tag),desc:t.desc}));
++  // Hideout reward rows: toggle Highlight/Nav/Arrow on "Mageblood" to ring/route to every hideout with it.
++  (d.allRewards||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Reward',cat:'Reward'}));
+   (d.allMaps||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Map',cat:catMap(t.tag)}));
+   return rows;
+ }
+@@ -1799,6 +1820,8 @@ const ATLAS_PRESETS={
+   bosses:  {m:r=>/boss/i.test(r.title),                       trk:1,nav:0,arw:0},
+   towers:  {m:r=>r.cat==='Tower'||/tower/i.test(r.title),     trk:1,nav:1,arw:0},
+   uniques: {m:r=>r.cat==='Unique'||/unique/i.test(r.title),   trk:1,nav:1,arw:0},
++  hideouts:{m:r=>r.group==='Kind'&&r.title==='Player Hideout', trk:1,nav:1,arw:1},
++  mageblood:{m:r=>r.group==='Reward'&&/mageblood/i.test(r.title), trk:1,nav:1,arw:1},
+ };
+ $$('#atlasPresets [data-preset]').forEach(b=>b.addEventListener('click',()=>{
+   const p=ATLAS_PRESETS[b.dataset.preset]; if(!p||!atlasData) return;
+@@ -1806,6 +1829,45 @@ $$('#atlasPresets [data-preset]').forEach(b=>b.addEventListener('click',()=>{
+   renderAtlasHighlight(atlasData); postAtlasHighlight();
+ }));
+ 
++// Hideout rewards panel: every live PlayerAtlasHideout node with its reward + maps-to-run.
++function hideoutStateText(h){ return h.visited ? 'visited' : (h.unlocked ? 'unlocked' : 'fogged'); }
++function renderHideouts(d){
++  const box=$('#hideoutsList'), st=$('#hideoutsStatus'); if(!box) return;
++  const all=(d.hideouts||[]);
++  if(st) st.textContent = all.length ? (all.length+' found · '+all.filter(h=>h.type==='player').length+' player · '+all.filter(h=>h.type==='atlas-map').length+' atlas map · '+all.filter(h=>h.reward).length+' with reward') : 'none';
++  if(all.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No hideouts on the live atlas (open it in-game + Refresh).</span>'; return; }
++  const flt=($('#hideoutFilter')?.value||'').trim().toLowerCase();
++  const fogOnly=!!$('#hideoutFogOnly')?.checked;
++  let list=all;
++  if(flt) list=list.filter(h=>((h.reward||'').toLowerCase().includes(flt))||((h.map||'').toLowerCase().includes(flt))
++      ||((h.code||'').toLowerCase().includes(flt))||((h.gridX+','+h.gridY).includes(flt)));
++  if(fogOnly) list=list.filter(h=>!h.unlocked&&!h.visited);
++  if(list.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No hideouts match the filter (of '+all.length+').</span>'; return; }
++  const cell='display:grid;grid-template-columns:90px 1fr 90px 110px 70px;gap:8px;align-items:center;padding:5px 9px';
++  let html='<div style="'+cell+';position:sticky;top:0;background:var(--panel,#1a1a1a);border-bottom:1px solid var(--line);font-weight:600;font-size:11px;text-transform:uppercase;opacity:.75"><span>Grid</span><span>Reward</span><span>Maps to run</span><span>State</span><span>Map</span></div>';
++  html+=list.map(h=>{
++    const sel=atlasSel.has(h.el)?' sel':'';
++    const rw=h.reward?('<span class="ntag tv" style="color:#ffd24d">'+esc(h.reward)+'</span>')
++      :(h.type==='atlas-map'?'<span class="ntag tc" title="Atlas Hideout map (unlocks a hideout tileset)">Atlas Hideout map</span>':'<span class="hint-row">&mdash;</span>');
++    const hops=h.visited?'done':((h.hops!==null&&h.hops!==undefined)?(''+h.hops):'&mdash;');
++    return '<div class="hrow nrow'+sel+'" data-el="'+esc(h.el)+'" title="click = highlight in-game" style="'+cell+';cursor:pointer;border-bottom:1px solid var(--line)">'
++      +'<span class="amono">'+h.gridX+','+h.gridY+'</span>'
++      +'<span>'+rw+'</span>'
++      +'<span class="amono">'+esc(hops)+'</span>'
++      +'<span>'+esc(hideoutStateText(h))+(h.accessible?' · runnable':'')+'</span>'
++      +'<span title="'+esc(h.map||'')+'">'+esc(h.map||'&mdash;')+'</span></div>';
++  }).join('');
++  box.innerHTML=html;
++  $$('#hideoutsList .hrow[data-el]').forEach(row=>row.onclick=()=>{
++    const el=row.dataset.el;
++    if(atlasSel.has(el)) atlasSel.delete(el); else atlasSel.add(el);
++    renderHideouts(d);
++    postAtlasSel();
++  });
++}
++$('#hideoutFilter')?.addEventListener('input',()=>{ if(atlasData) renderHideouts(atlasData); });
++$('#hideoutFogOnly')?.addEventListener('change',()=>{ if(atlasData) renderHideouts(atlasData); });
++
+ // Live-nodes grid: each row is a real atlas node. Click a row to SELECT it → the overlay highlights
+ // it in-game (projection calibration loop). Selection is the set of element addresses.
+ function renderAtlasNodes(d, f){
+@@ -1813,16 +1875,18 @@ function renderAtlasNodes(d, f){
+   if(f) list=list.filter(n=> (''+n.id).includes(f) || biomeName(n.biome).toLowerCase().includes(f)
+       || (n.map||'').toLowerCase().includes(f) || (n.hasContent&&'content'.includes(f))
+       || (!n.visited&&'unvisited'.includes(f)) || ('biome '+n.biome).includes(f)
+-      || (n.tags||[]).some(t=>t.toLowerCase().includes(f)));   // match on map name + content names
++      || (n.reward||'').toLowerCase().includes(f)
++      || (n.tags||[]).some(t=>t.toLowerCase().includes(f)));   // match on map name + content names + reward
+   if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">No live nodes (open the Atlas in-game, then Refresh).</div>'; return; }
+   // Content nodes first (the interesting ones), then by tag count.
+   list=list.slice().sort((a,b)=>((b.tags||[]).length)-((a.tags||[]).length));
+   const head='<div class="arow ahead nrow"><span>Map</span><span>Content</span><span>Biome</span><span>Pos</span></div>';
+   const body=list.slice(0,1200).map(n=>{
+     const sel=atlasSel.has(n.el)?' sel':'';
+-    const hot=((n.map&&atlasHl.has(n.map.toLowerCase()))||(n.tags||[]).some(t=>atlasHl.has(t.toLowerCase())));
++    const hot=((n.map&&atlasHl.has(n.map.toLowerCase()))||(n.reward&&atlasHl.has(n.reward.toLowerCase()))||(n.tags||[]).some(t=>atlasHl.has(t.toLowerCase())));
+     const val=(n.tags&&n.tags.length)?' val':'';
+-    const content=(n.tags||[]).map(t=>'<span class="ntag tc">'+esc(t)+'</span>').join(' ')||'<span class="hint-row">—</span>';
++    const rwtag=(n.reward?'<span class="ntag tv" style="color:#ffd24d" title="Hideout reward">'+esc(n.reward)+'</span> ':'');
++    const content=rwtag+((n.tags||[]).map(t=>'<span class="ntag tc">'+esc(t)+'</span>').join(' ')||'<span class="hint-row">—</span>');
+     return '<div class="arow nrow'+val+sel+(hot?' sel':'')+'" data-el="'+esc(n.el)+'">'
+       +'<span title="'+esc(n.map||'')+'">'+esc(n.map||'—')+(n.visited?' <span class="ntag tv">✓</span>':'')+'</span>'
+       +'<span>'+content+'</span><span>'+esc(biomeName(n.biome))+'</span>'
+diff --git a/src/POE2Radar.Overlay/Web/DisplayRules.cs b/src/POE2Radar.Overlay/Web/DisplayRules.cs
+index ad0a49f..4e17013 100644
+--- a/src/POE2Radar.Overlay/Web/DisplayRules.cs
++++ b/src/POE2Radar.Overlay/Web/DisplayRules.cs
+@@ -248,6 +248,7 @@ public sealed class DisplayRules
+     public static DisplayRule SupplyChestRule() => new()
+     {
+         Name = Poe2Live.SupplyChestName,
++        Enabled = false,
+         Categories = new() { "Chest" },
+         Match = new() { Poe2Live.SupplyChestMetadata, Poe2Live.SupplyChestDirectoryMetadata + "*" },
+         Chest = "Unopened",
+@@ -257,16 +258,17 @@ public sealed class DisplayRules
+         Color = "#F2E55A",
+         Size = 6f,
+         Label = Poe2Live.SupplyChestName,
+-        Navigable = true,
++        Navigable = false,
+     };
+ 
+     public static DisplayRule SupplyEstimateRule() => new()
+     {
+         Name = "Supplies Chest (estimate)",
++        Enabled = false,
+         Categories = new() { "Tile" },
+         Match = new() { SupplyTerrain.Path },
+         Shape = "Ring", Color = "#FFB347", Size = 7f,
+-        Label = SupplyTerrain.Label, Navigable = true,
++        Label = SupplyTerrain.Label, Navigable = false,
+     };
+ 
+     public static IEnumerable<DisplayRule> ChestRarityRules(RadarStyles styles)
+@@ -290,7 +292,7 @@ public sealed class DisplayRules
+         // WaygateDevice). A yellow "Eye" marker; category auto-radar can select it as a mechanic.
+         new DisplayRule
+         {
+-            Name = "WaygateDevice", Categories = new() { "Tile" }, Match = new() { "WaygateDevice" },
++            Name = "WaygateDevice", Enabled = false, Categories = new() { "Tile" }, Match = new() { "WaygateDevice" },
+             Shape = "Eye", Color = "#F2E55A", Opacity = 1f, Size = 5f, Label = "WaygateDevice", Navigable = false,
+         },
+     };
+diff --git a/src/POE2Radar.Overlay/Web/default_watched.json b/src/POE2Radar.Overlay/Web/default_watched.json
+index b8d8a21..fe51488 100644
+--- a/src/POE2Radar.Overlay/Web/default_watched.json
++++ b/src/POE2Radar.Overlay/Web/default_watched.json
+@@ -1,19 +1 @@
+-[
+-  {"pattern": "MiscellaneousObjects/Waypoint", "label": "Waypoint", "color": "#00ffff", "enabled": true},
+-  {"pattern": "MiscellaneousObjects/Checkpoint", "label": "Checkpoint", "color": "#00ccff", "enabled": true},
+-  {"pattern": "MiscellaneousObjects/AreaTransition", "label": "Entrance", "color": "#66ff99", "enabled": true},
+-  {"pattern": "MiscellaneousObjects/Stash", "label": "Stash", "color": "#ffcc00", "enabled": true},
+-  {"pattern": "MiscellaneousObjects/TownPortal", "label": "Portal", "color": "#cc99ff", "enabled": true},
+-  {"pattern": "MiscellaneousObjects/ReturnToLastTownPortal", "label": "Town Portal", "color": "#cc99ff", "enabled": true},
+-  {"pattern": "QuestChests", "label": "Quest Chest", "color": "#ff9900", "enabled": true},
+-  {"pattern": "QuestObjects", "label": "Quest Object", "color": "#ffff00", "enabled": true},
+-  {"pattern": "Monsters/NPC/", "label": "NPC", "color": "#ffdd33", "enabled": true},
+-  {"pattern": "ReforgingBench", "label": "Reforging Bench", "color": "#ff66cc", "enabled": true},
+-  {"pattern": "TransmutationBench", "label": "Crafting Bench", "color": "#ff66cc", "enabled": true},
+-  {"pattern": "StrongBoxes", "label": "Strongbox", "color": "#ff9933", "enabled": true},
+-  {"pattern": "Shrine", "label": "Shrine", "color": "#99ff99", "enabled": true},
+-  {"pattern": "LeagueRitual", "label": "Ritual", "color": "#ff3333", "enabled": true},
+-  {"pattern": "EinharQuestMarker", "label": "Quest Marker", "color": "#ffff33", "enabled": true},
+-  {"pattern": "Expedition2/Expedition2Encounter", "label": "Expedition", "color": "#cc8833", "enabled": true},
+-  {"pattern": "AbyssJumpInteractable", "label": "Abyss Crack", "color": "#33cccc", "enabled": true}
+-]
++[]
