@@ -687,12 +687,17 @@ public static class Poe2
         public const string TableName = "HideoutRewards";
     }
 
-    /// <summary>Steam 27464856. Validated all 1,007 source/target pairs against the live node grids.</summary>
+    /// <summary>Steam 27464856, re-validated 2026-12-24: all 1,846 source/target pairs hit the live node
+    /// grids at <see cref="ConnectionsVec"/> (the 2026-12-24 game patch moved the canvas edge vector
+    /// from 0x5F8 to 0x648, +0x50; the three 2026-09-05 offsets are kept as fallbacks).</summary>
     public static class AtlasGraph
     {
-        public const int ConnectionsVec = 0x5F8;
-        public const int StandaloneConnectionsVec = 0x5F0;
-        public const int EarlierConnectionsVec = 0x5E8;
+        public const int ConnectionsVec = 0x648;
+        public const int StandaloneConnectionsVec = 0x640;
+        public const int EarlierConnectionsVec = 0x638;
+        public const int LegacyConnectionsVec = 0x5F8;
+        public const int LegacyStandaloneConnectionsVec = 0x5F0;
+        public const int LegacyEarlierConnectionsVec = 0x5E8;
         public const int EdgeStride     = 20;
         public const int EdgeSourceOff  = 0x04;  // StdTuple2D<int>
         public const int EdgeTargetOff  = 0x0C;  // StdTuple2D<int>

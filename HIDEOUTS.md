@@ -66,6 +66,12 @@ attached to the GitHub Releases of this fork; the same patch is also committed a
 
 ## Notes / limitations
 
+- **Patch resilience (2026-12-24 game patch):** the patch moved the Atlas canvas edge-vector offset
+  from `0x5F8` to `0x648` (+0x50), which broke routing / `hops` (Maps to run) until fixed.
+  `Poe2Offsets.AtlasGraph` now points to `0x648` (legacy `0x5F8`/`0x5F0`/`0x5E8` kept as
+  fallbacks), and `Poe2Atlas.TryDiscoverGraph` scans the canvas for the 20-byte edge vector with
+  ≥90% endpoint agreement so future offset shifts self-heal.
+
 - Read-only: the overlay only reads game memory; it does not inject or write to the game.
 - The reward text is read from the client's own loaded `HideoutRewards` DatFk table, so no atlas
   seed is needed and unexplored (fogged) nodes are read the same way as revealed ones if the

@@ -348,8 +348,46 @@ public sealed class Poe2Atlas
         if (TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes) ||
             TryReadGraph(Poe2.AtlasGraph.StandaloneConnectionsVec, nodes) ||
             TryReadGraph(Poe2.AtlasGraph.EarlierConnectionsVec, nodes) ||
-            TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes, requireStrongMatch: false)) return;
+            TryReadGraph(Poe2.AtlasGraph.LegacyConnectionsVec, nodes) ||
+            TryReadGraph(Poe2.AtlasGraph.LegacyStandaloneConnectionsVec, nodes) ||
+            TryReadGraph(Poe2.AtlasGraph.LegacyEarlierConnectionsVec, nodes) ||
+            TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes, requireStrongMatch: false) ||
+            TryDiscoverGraph(nodes)) return;
         ClearGraph();
+    }
+
+    /// <summary>Fallback for game patches that move the canvas edge vector without notice: scan the
+    /// canvas container for a 20-byte-stride vector whose edge endpoints agree with the live node grids
+    /// (≥90% match). The discovered offset is cached in <see cref="_graphOffset"/> by
+    /// <see cref="TryReadGraph"/>. Caller holds <see cref="_nodeLock"/>.</summary>
+    private bool TryDiscoverGraph(List<AtlasNodeLive> nodes)
+    {
+        if (_nodeCanvas == 0 || nodes.Count < 20) return false;
+        var grids = nodes.Select(n => n.Grid).ToHashSet();
+        for (var offset = 0x80; offset <= 0x900; offset += 8)
+        {
+            var begin = Ptr(_nodeCanvas + offset);
+            if (begin == 0 || !_reader.TryReadStruct<nint>(_nodeCanvas + offset + 8, out var end)) continue;
+            var bytes = (long)end - (long)begin;
+            if (bytes <= 0 || bytes % Poe2.AtlasGraph.EdgeStride != 0 || bytes / Poe2.AtlasGraph.EdgeStride > 200000) continue;
+            var count = (int)(bytes / Poe2.AtlasGraph.EdgeStride);
+            if (count < 20) continue;
+            var buf = new byte[count * Poe2.AtlasGraph.EdgeStride];
+            if (_reader.TryReadBytes(begin, buf) < buf.Length) continue;
+            var good = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var o = i * Poe2.AtlasGraph.EdgeStride;
+                var sx = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeSourceOff);
+                var sy = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeSourceOff + 4);
+                var dx = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeTargetOff);
+                var dy = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeTargetOff + 4);
+                if (grids.Contains((sx, sy)) && grids.Contains((dx, dy)) && (sx != dx || sy != dy)) good++;
+            }
+            if (good < Math.Max(20, count * 9 / 10)) continue;
+            if (TryReadGraph(offset, nodes)) return true;
+        }
+        return false;
     }
 
     private bool TryReadGraph(int offset, List<AtlasNodeLive> nodes, bool requireStrongMatch = true)

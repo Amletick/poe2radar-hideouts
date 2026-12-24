@@ -1,9 +1,9 @@
 diff --git a/HIDEOUTS.md b/HIDEOUTS.md
 new file mode 100644
-index 0000000..6e0fa62
+index 0000000..834548b
 --- /dev/null
 +++ b/HIDEOUTS.md
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,81 @@
 +# Hideout rewards fork (POE2Radar + hideout reward reader)
 +
 +This is a fork of [Sikaka/POE2Radar](https://github.com/Sikaka/POE2Radar) (MIT), pinned to
@@ -72,6 +72,12 @@ index 0000000..6e0fa62
 +
 +## Notes / limitations
 +
++- **Patch resilience (2026-12-24 game patch):** the patch moved the Atlas canvas edge-vector offset
++  from `0x5F8` to `0x648` (+0x50), which broke routing / `hops` (Maps to run) until fixed.
++  `Poe2Offsets.AtlasGraph` now points to `0x648` (legacy `0x5F8`/`0x5F0`/`0x5E8` kept as
++  fallbacks), and `Poe2Atlas.TryDiscoverGraph` scans the canvas for the 20-byte edge vector with
++  ≥90% endpoint agreement so future offset shifts self-heal.
++
 +- Read-only: the overlay only reads game memory; it does not inject or write to the game.
 +- The reward text is read from the client's own loaded `HideoutRewards` DatFk table, so no atlas
 +  seed is needed and unexplored (fogged) nodes are read the same way as revealed ones if the
@@ -90,7 +96,7 @@ index d04efbf..a9d1e3f 100644
  
  An external, mostly read-only **map/radar overlay for Path of Exile 2**.
 diff --git a/src/POE2Radar.Core/Game/Poe2Atlas.cs b/src/POE2Radar.Core/Game/Poe2Atlas.cs
-index 1505059..6959c7d 100644
+index 1505059..583747a 100644
 --- a/src/POE2Radar.Core/Game/Poe2Atlas.cs
 +++ b/src/POE2Radar.Core/Game/Poe2Atlas.cs
 @@ -27,6 +27,9 @@ public sealed class Poe2Atlas
@@ -154,7 +160,57 @@ index 1505059..6959c7d 100644
          ClearGraph();
          _currentNodeGrid = null;
      }
-@@ -600,7 +613,7 @@ public sealed class Poe2Atlas
+@@ -335,10 +348,48 @@ public sealed class Poe2Atlas
+         if (TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes) ||
+             TryReadGraph(Poe2.AtlasGraph.StandaloneConnectionsVec, nodes) ||
+             TryReadGraph(Poe2.AtlasGraph.EarlierConnectionsVec, nodes) ||
+-            TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes, requireStrongMatch: false)) return;
++            TryReadGraph(Poe2.AtlasGraph.LegacyConnectionsVec, nodes) ||
++            TryReadGraph(Poe2.AtlasGraph.LegacyStandaloneConnectionsVec, nodes) ||
++            TryReadGraph(Poe2.AtlasGraph.LegacyEarlierConnectionsVec, nodes) ||
++            TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes, requireStrongMatch: false) ||
++            TryDiscoverGraph(nodes)) return;
+         ClearGraph();
+     }
+ 
++    /// <summary>Fallback for game patches that move the canvas edge vector without notice: scan the
++    /// canvas container for a 20-byte-stride vector whose edge endpoints agree with the live node grids
++    /// (≥90% match). The discovered offset is cached in <see cref="_graphOffset"/> by
++    /// <see cref="TryReadGraph"/>. Caller holds <see cref="_nodeLock"/>.</summary>
++    private bool TryDiscoverGraph(List<AtlasNodeLive> nodes)
++    {
++        if (_nodeCanvas == 0 || nodes.Count < 20) return false;
++        var grids = nodes.Select(n => n.Grid).ToHashSet();
++        for (var offset = 0x80; offset <= 0x900; offset += 8)
++        {
++            var begin = Ptr(_nodeCanvas + offset);
++            if (begin == 0 || !_reader.TryReadStruct<nint>(_nodeCanvas + offset + 8, out var end)) continue;
++            var bytes = (long)end - (long)begin;
++            if (bytes <= 0 || bytes % Poe2.AtlasGraph.EdgeStride != 0 || bytes / Poe2.AtlasGraph.EdgeStride > 200000) continue;
++            var count = (int)(bytes / Poe2.AtlasGraph.EdgeStride);
++            if (count < 20) continue;
++            var buf = new byte[count * Poe2.AtlasGraph.EdgeStride];
++            if (_reader.TryReadBytes(begin, buf) < buf.Length) continue;
++            var good = 0;
++            for (var i = 0; i < count; i++)
++            {
++                var o = i * Poe2.AtlasGraph.EdgeStride;
++                var sx = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeSourceOff);
++                var sy = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeSourceOff + 4);
++                var dx = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeTargetOff);
++                var dy = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeTargetOff + 4);
++                if (grids.Contains((sx, sy)) && grids.Contains((dx, dy)) && (sx != dx || sy != dy)) good++;
++            }
++            if (good < Math.Max(20, count * 9 / 10)) continue;
++            if (TryReadGraph(offset, nodes)) return true;
++        }
++        return false;
++    }
++
+     private bool TryReadGraph(int offset, List<AtlasNodeLive> nodes, bool requireStrongMatch = true)
+     {
+         var begin = Ptr(_nodeCanvas + offset);
+@@ -600,7 +651,7 @@ public sealed class Poe2Atlas
      /// the headline content (row+0x38 → content row +0x30 name, e.g. "Powerful Map Boss") plus the league
      /// mechanics harvested from the stats sub-struct (row+0x50): stat ids "map_atlas_node_has_&lt;x&gt;"
      /// → "X" (Breach, Delirium, …). Validated live 2026-06-07; re-confirm offsets via Research --atlas-resolve.</summary>
@@ -163,7 +219,7 @@ index 1505059..6959c7d 100644
      {
          string code = "", name = "";
          var worldArea = Ptr(el + Poe2.AtlasNode.WorldArea);
-@@ -665,7 +678,149 @@ public sealed class Poe2Atlas
+@@ -665,7 +716,149 @@ public sealed class Poe2Atlas
          foreach (var bc in BadgeContentsNoLock(el))
              if (!tags.Contains(bc)) tags.Add(bc);
  
@@ -315,13 +371,14 @@ index 1505059..6959c7d 100644
  
      /// <summary>Read a NUL/garbage-terminated ASCII run at <paramref name="addr"/> (stat ids are ASCII).</summary>
 diff --git a/src/POE2Radar.Core/Game/Poe2Offsets.cs b/src/POE2Radar.Core/Game/Poe2Offsets.cs
-index 1a22814..29113d5 100644
+index 1a22814..4369b9b 100644
 --- a/src/POE2Radar.Core/Game/Poe2Offsets.cs
 +++ b/src/POE2Radar.Core/Game/Poe2Offsets.cs
-@@ -671,6 +671,22 @@ public static class Poe2
+@@ -671,12 +671,33 @@ public static class Poe2
          public const int DataMapId   = 0x290;  // ✓ live 2026-09-05 — ptr chain → UTF-16 "MapXxx" (the ROLLED map). 2026-09-05: was 0x2A0.  // ptr chain → UTF-16 "MapXxx"
      }
  
+-    /// <summary>Steam 27464856. Validated all 1,007 source/target pairs against the live node grids.</summary>
 +    /// <summary>Hideout reward row + DatFk file holder on a live PlayerAtlasHideout node. The +0x3F8/+0x400
 +    /// offsets are the pre-2026-09-05 layout (Kintaro fork) and are only the first guess: the node struct
 +    /// shifted since, so <see cref="Poe2Atlas"/> re-discovers them at runtime by scanning the node for a
@@ -338,9 +395,23 @@ index 1a22814..29113d5 100644
 +        public const string TableName = "HideoutRewards";
 +    }
 +
-     /// <summary>Steam 27464856. Validated all 1,007 source/target pairs against the live node grids.</summary>
++    /// <summary>Steam 27464856, re-validated 2026-12-24: all 1,846 source/target pairs hit the live node
++    /// grids at <see cref="ConnectionsVec"/> (the 2026-12-24 game patch moved the canvas edge vector
++    /// from 0x5F8 to 0x648, +0x50; the three 2026-09-05 offsets are kept as fallbacks).</summary>
      public static class AtlasGraph
      {
+-        public const int ConnectionsVec = 0x5F8;
+-        public const int StandaloneConnectionsVec = 0x5F0;
+-        public const int EarlierConnectionsVec = 0x5E8;
++        public const int ConnectionsVec = 0x648;
++        public const int StandaloneConnectionsVec = 0x640;
++        public const int EarlierConnectionsVec = 0x638;
++        public const int LegacyConnectionsVec = 0x5F8;
++        public const int LegacyStandaloneConnectionsVec = 0x5F0;
++        public const int LegacyEarlierConnectionsVec = 0x5E8;
+         public const int EdgeStride     = 20;
+         public const int EdgeSourceOff  = 0x04;  // StdTuple2D<int>
+         public const int EdgeTargetOff  = 0x0C;  // StdTuple2D<int>
 diff --git a/src/POE2Radar.Overlay/Assets/app.ico b/src/POE2Radar.Overlay/Assets/app.ico
 new file mode 100644
 index 0000000000000000000000000000000000000000..fea8ab19b7dbdaf8ff051a131af05de81b68a9c2
