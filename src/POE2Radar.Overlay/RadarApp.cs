@@ -3136,7 +3136,6 @@ public sealed class RadarApp : IDisposable
                 offsetsDiscovered = _atlas.HideoutOffsetsDiscovered,
                 tableFound = _atlas.HideoutTableFound,
                 rowOffset = $"0x{_atlas.HideoutRowOffset:X}",
-                tableOffset = $"0x{_atlas.HideoutTableOffset:X}",
                 rowTextOffset = $"0x{_atlas.HideoutRowTextOffset:X}",
                 total = hideouts.Count,
                 withReward = hideouts.Count(h => !string.IsNullOrEmpty(h.Reward)),

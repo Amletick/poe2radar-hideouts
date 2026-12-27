@@ -6,13 +6,16 @@ upstream **v0.21.0**, with additions focused on Atlas hideouts plus a quieter de
 ## What was added
 
 **Core (`src/POE2Radar.Core/Game/Poe2Atlas.cs`, `Poe2Offsets.cs`)**
-- `AtlasNodeLive.Reward` — reward display name for `PlayerAtlasHideout` nodes (null otherwise).
-- `ResolveTags` reads the reward through the node's DatFk row/table:
-  row pointer → `HideoutRewards` file holder (`+0x08` name pointer) → UTF-16 string at the row's
-  unaligned `+0x1E` pointer.
+- `AtlasNodeLive.Reward` — reward display name for player-hideout nodes (null otherwise).
+- Player hideouts are recognized both as `PlayerAtlasHideout` and as claimed hideout tileset nodes
+  (`HideoutDivine` = "Apex of Divinity Hideout", shown in-game as "<owner>#1234's Hideout"), classified
+  as Kind `Player Hideout`.
+- `ResolveTags` reads the reward from the node's `HideoutRewards` row: node `+0x400` → row pointer,
+  reward display text at the row's unaligned `+0x1E` pointer (legacy `+0x3F8` offset and a node-struct
+  scan are kept as fallbacks).
 - Hidden Atlas Hideout map nodes (`MapHideout*`, e.g. `MapHideoutFelled_Claimable`) are classified
   as Kind `Atlas Hideout`, so they can be highlighted / routed / arrowed even while locked/fogged.
-- `AtlasHideout` offsets live in `Poe2Offsets.cs` (`RowPtr`, `TablePtr`, `TableNamePtr`, `RowTextPtr`).
+- `AtlasHideout` offsets live in `Poe2Offsets.cs` (`RowPtr`, `LegacyRowPtr`, `RowTextPtr`).
 
 **Overlay (`src/POE2Radar.Overlay/RadarApp.cs`)**
 - `/api/atlas` now returns:
@@ -73,9 +76,9 @@ attached to the GitHub Releases of this fork; the same patch is also committed a
   ≥90% endpoint agreement so future offset shifts self-heal.
 
 - Read-only: the overlay only reads game memory; it does not inject or write to the game.
-- The reward text is read from the client's own loaded `HideoutRewards` DatFk table, so no atlas
+- The reward text is read from the client's own loaded `HideoutRewards` table, so no atlas
   seed is needed and unexplored (fogged) nodes are read the same way as revealed ones if the
   client keeps them in the atlas canvas.
-- If the reward reader cannot find the `HideoutRewards` holder on a future patch, the hideouts
-  card still lists hideouts (kind `Player Hideout`) but with an empty reward; re-check
-  `AtlasHideout` in `Poe2Offsets.cs`.
+- If the reward reader cannot find the reward row on a future patch, the hideouts card still lists
+  hideouts (kind `Player Hideout`) but with an empty reward; re-check `AtlasHideout` in
+  `Poe2Offsets.cs`.

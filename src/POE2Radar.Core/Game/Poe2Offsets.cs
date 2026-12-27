@@ -671,20 +671,16 @@ public static class Poe2
         public const int DataMapId   = 0x290;  // ✓ live 2026-09-05 — ptr chain → UTF-16 "MapXxx" (the ROLLED map). 2026-09-05: was 0x2A0.  // ptr chain → UTF-16 "MapXxx"
     }
 
-    /// <summary>Hideout reward row + DatFk file holder on a live PlayerAtlasHideout node. The +0x3F8/+0x400
-    /// offsets are the pre-2026-09-05 layout (Kintaro fork) and are only the first guess: the node struct
-    /// shifted since, so <see cref="Poe2Atlas"/> re-discovers them at runtime by scanning the node for a
-    /// DatFk file holder whose +0x08 name contains "HideoutRewards". The file-holder name offset matches
-    /// <see cref="AreaInfo.FileName"/>; the reward display name sits at an unaligned pointer in the row.</summary>
+    /// <summary>Hideout reward row on a live player-hideout atlas node (PlayerAtlasHideout / HideoutDivine).
+    /// 2026-12-24 build: node+0x400 points at the HideoutRewards row; the reward display name sits at an
+    /// unaligned UTF-16 pointer at row+0x1E. 0x3F8 is the pre-2026-12-24 layout, kept as a fallback.</summary>
     public static class AtlasHideout
     {
-        public const int RowPtr = 0x3F8;
-        public const int TablePtr = 0x400;
-        public const int TableNamePtr = 0x08;
+        public const int RowPtr = 0x400;
+        public const int LegacyRowPtr = 0x3F8;
         public const int RowTextPtr = 0x1E;
         public const int NodeScanStart = 0x300;
         public const int NodeScanEnd = 0x800;
-        public const string TableName = "HideoutRewards";
     }
 
     /// <summary>Steam 27464856, re-validated 2026-12-24: all 1,846 source/target pairs hit the live node

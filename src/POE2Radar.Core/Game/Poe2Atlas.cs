@@ -22,11 +22,17 @@ public sealed class Poe2Atlas
     public static bool IsUsableRecruitmentOutpost(string code, bool accessible, bool completed) =>
         string.Equals(code, RecruitmentOutpostCode, StringComparison.Ordinal) && accessible && !completed;
 
+    /// <summary>A live player-hideout atlas node: the generic PlayerAtlasHideout code or a claimed
+    /// hideout tileset node ("HideoutDivine" = Apex of Divinity Hideout, "Xumis#0990's Hideout").
+    /// MapHideout*_Claimable nodes are Atlas Hideout map nodes and deliberately excluded.</summary>
+    public static bool IsPlayerHideoutCode(string code) =>
+        code == PlayerHideoutCode || code.StartsWith("Hideout", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Archetype class derived from the code — drives "valuable map" filtering. (Per-node rolled
     /// content like a boss modifier isn't reachable; this is the map TYPE's inherent class.)</summary>
     public static string Classify(string code)
     {
-        if (code == PlayerHideoutCode) return PlayerHideoutKind;
+        if (IsPlayerHideoutCode(code)) return PlayerHideoutKind;
         // Hidden Atlas Hideout maps (Felled / Shrine / Canal / Limestone, code like
         // "MapHideoutFelled_Claimable"): the client knows their position even while locked/fogged.
         if (code.StartsWith("MapHideout", StringComparison.OrdinalIgnoreCase)) return "Atlas Hideout";
@@ -153,14 +159,12 @@ public sealed class Poe2Atlas
     private int _hiddenTicks;    // counts ticks the cached canvas read as hidden (self-heal a stale cache)
     // Map names and content tags are cached per element and resolved in batches.
     private readonly Dictionary<nint, (string code, string map, string[] content, AtlasMapData.MapMeta meta, string? reward)> _tagCache = new();
-    // Hideout reward lookup: the DatFk file holder for "HideoutRewards" plus the runtime-discovered
-    // node-field offsets (the +0x3F8/+0x400 pair is only valid on the pre-2026-09-05 layout).
-    private nint _hideoutTable;
-    private readonly HashSet<nint> _notHideoutTables = new();
+    // Hideout reward lookup: runtime-discovered node-field offset of the HideoutRewards row pointer
+    // (+0x400 on the 2026-12-24 layout, +0x3F8 legacy) and the reward display string inside that row.
     private int _hideoutRowOff = Poe2.AtlasHideout.RowPtr;
-    private int _hideoutTableOff = Poe2.AtlasHideout.TablePtr;
     private int _hideoutRowTextOff = Poe2.AtlasHideout.RowTextPtr;
     private bool _hideoutOffsetsDiscovered;
+    private bool _hideoutRowFound;
     private static readonly string[] NoTags = Array.Empty<string>();
 
     // Atlas adjacency is cached until the canvas's edge vector changes bounds.
@@ -314,8 +318,6 @@ public sealed class Poe2Atlas
         _hiddenTicks = 0;
         AllTagsResolved = false;
         _tagCache.Clear();
-        _hideoutTable = 0;
-        _notHideoutTables.Clear();
         ClearGraph();
         _currentNodeGrid = null;
     }
@@ -716,33 +718,53 @@ public sealed class Poe2Atlas
         foreach (var bc in BadgeContentsNoLock(el))
             if (!tags.Contains(bc)) tags.Add(bc);
 
-        // Hideout reward (Mageblood, Headhunter, …): the node stores a row pointer into the DatFk
-        // "HideoutRewards" table; the reward display name is an unaligned UTF-16 pointer in that row.
-        var reward = code == PlayerHideoutCode ? ReadHideoutReward(el) : null;
+        // Hideout reward (Mageblood, Headhunter, Divine Orb, …): the node stores a row pointer into the
+        // HideoutRewards table; the reward display name is an unaligned UTF-16 pointer in that row.
+        var reward = IsPlayerHideoutCode(code) ? ReadHideoutReward(el) : null;
 
         return (code, map, tags.Count == 0 ? NoTags : tags.ToArray(), meta, reward);
     }
 
-    /// <summary>Read the hideout reward name for a live PlayerAtlasHideout node, or null when the node
-    /// carries no reward row / the table can't be found. The node-field offsets are first tried at the
-    /// pre-2026-09-05 layout (+0x3F8/+0x400) and, if that fails, re-discovered by scanning the node for a
-    /// DatFk file holder whose +0x08 name contains "HideoutRewards".</summary>
+    /// <summary>Read the hideout reward name for a live player-hideout node (PlayerAtlasHideout /
+    /// HideoutDivine), or null when the node carries no reward row. Tries the current node-field offset
+    /// (+0x400), the legacy +0x3F8 layout, then scans the node struct for a HideoutRewards row pointer
+    /// (row+0x00 → key string like "CurrencyModValuesx1", row+0x1E → reward display text like "Divine Orb").</summary>
     private string? ReadHideoutReward(nint el)
     {
-        nint row, table;
-        if (_hideoutOffsetsDiscovered)
+        if (TryReadRewardRow(Ptr(el + _hideoutRowOff), out var text))
         {
-            table = Ptr(el + _hideoutTableOff);
-            if (table == 0 || !IsHideoutTable(table)) return null;
-            row = Ptr(el + _hideoutRowOff);
-            if (row == 0) return null;
+            _hideoutOffsetsDiscovered = true;
+            _hideoutRowFound = true;
+            return text;
         }
-        else if (!TryDiscoverHideoutPair(el, out row, out table))
+        var legacyOff = Poe2.AtlasHideout.LegacyRowPtr;
+        if (_hideoutRowOff != legacyOff && TryReadRewardRow(Ptr(el + legacyOff), out text))
         {
-            return null;
+            _hideoutRowOff = legacyOff;
+            _hideoutOffsetsDiscovered = true;
+            _hideoutRowFound = true;
+            return text;
         }
+        const int start = Poe2.AtlasHideout.NodeScanStart;
+        const int end = Poe2.AtlasHideout.NodeScanEnd;
+        for (var off = start; off <= end; off += 8)
+        {
+            var row = Ptr(el + off);
+            if (row == 0 || !LooksLikeRewardRow(row)) continue;
+            if (!FindRewardText(row, _hideoutRowTextOff, out text)) continue;
+            _hideoutRowOff = off;
+            _hideoutOffsetsDiscovered = true;
+            _hideoutRowFound = true;
+            return text;
+        }
+        return null;
+    }
 
-        if (FindRewardText(row, _hideoutRowTextOff, out var text)) return text;
+    private bool TryReadRewardRow(nint row, out string text)
+    {
+        text = "";
+        if (row == 0) return false;
+        if (FindRewardText(row, _hideoutRowTextOff, out text)) return true;
         // Row-layout fallback: only if the known unaligned pointer reads as garbage on a future build.
         for (var off = 0; off <= 0x80; off += 2)
         {
@@ -750,93 +772,27 @@ public sealed class Poe2Atlas
             if (FindRewardText(row, off, out text))
             {
                 _hideoutRowTextOff = off;
-                return text;
+                return true;
             }
         }
-        return null;
+        return false;
     }
 
-    private bool IsHideoutTable(nint table)
+    private bool LooksLikeRewardRow(nint row)
     {
-        if (table == 0 || !IsCanon(table) || _notHideoutTables.Contains(table)) return false;
-        if (table == _hideoutTable) return true;
-        var needle = Poe2.AtlasHideout.TableName;
-        string name = "";
-        var namePtr = Ptr(table + Poe2.AtlasHideout.TableNamePtr);
-        if (namePtr != 0) name = _reader.ReadStringUtf16(namePtr, 120);
-        if (name.Contains(needle, StringComparison.OrdinalIgnoreCase)) { _hideoutTable = table; return true; }
-        // Fallback: scan the object's first 0x40 bytes for a pointer to a matching string, or an inline name.
-        Span<byte> probe = stackalloc byte[0x40];
-        var got = _reader.TryReadBytes(table, probe);
-        for (var o = 0; got > 0 && o + 8 <= got; o += 8)
-        {
-            var p = (nint)BitConverter.ToInt64(probe[o..]);
-            if (!IsCanon(p)) continue;
-            var s = _reader.ReadStringUtf16(p, 120);
-            if (s.Contains(needle, StringComparison.OrdinalIgnoreCase)) { _hideoutTable = table; return true; }
-        }
-        if (got > 0)
-        {
-            var inline = _reader.ReadStringUtf16(table, 64);
-            if (inline.Contains(needle, StringComparison.OrdinalIgnoreCase)) { _hideoutTable = table; return true; }
-        }
-        // Cache only objects that clearly carry a non-empty name at the holder-name field.
-        if (name.Length > 0) _notHideoutTables.Add(table);
-        return false;
+        var keyPtr = Ptr(row);
+        if (keyPtr == 0) return false;
+        var key = _reader.ReadStringUtf16(keyPtr, 48);
+        if (key.Length is < 3 or > 48) return false;
+        foreach (var c in key) if (c < ' ' || c > 0x7e) return false;
+        return FindRewardText(row, _hideoutRowTextOff, out _);
     }
 
     /// <summary>Diagnostics for the runtime hideout-reward offset discovery (surfaced in /api/atlas).</summary>
     public int HideoutRowOffset => _hideoutRowOff;
-    public int HideoutTableOffset => _hideoutTableOff;
     public int HideoutRowTextOffset => _hideoutRowTextOff;
     public bool HideoutOffsetsDiscovered => _hideoutOffsetsDiscovered;
-    public bool HideoutTableFound => _hideoutTable != 0;
-
-    private bool TryDiscoverHideoutPair(nint el, out nint row, out nint table)
-    {
-        // 1) Known offsets (pre-2026-09-05 layout).
-        var t = Ptr(el + _hideoutTableOff);
-        if (t != 0 && IsHideoutTable(t))
-        {
-            var r = Ptr(el + _hideoutRowOff);
-            if (r != 0 && (FindRewardText(r, _hideoutRowTextOff, out _) || HasAnyRowText(r)))
-            {
-                _hideoutTable = t;
-                _hideoutOffsetsDiscovered = true;
-                row = r; table = t;
-                return true;
-            }
-        }
-
-        // 2) Scan the node struct for a DatFk file holder named "HideoutRewards"; the row pointer is an
-        //    adjacent qword (in the known layout it sits immediately before the table pointer).
-        const int start = Poe2.AtlasHideout.NodeScanStart;
-        const int end = Poe2.AtlasHideout.NodeScanEnd;
-        var buf = new byte[end - start];
-        if (_reader.TryReadBytes(el + start, buf) < buf.Length) { row = table = 0; return false; }
-        for (var o = 0; o + 8 <= buf.Length; o += 8)
-        {
-            var cand = (nint)BitConverter.ToInt64(buf, o);
-            if (!IsCanon(cand) || !IsHideoutTable(cand)) continue;
-            var tableOff = start + o;
-            foreach (var delta in new[] { -8, 8, -16, 16 })
-            {
-                var rowOff = tableOff + delta;
-                if (rowOff < start || rowOff + 8 > end) continue;
-                var candRow = Ptr(el + rowOff);
-                if (candRow == 0) continue;
-                if (!FindRewardText(candRow, _hideoutRowTextOff, out _) && !HasAnyRowText(candRow)) continue;
-                _hideoutTableOff = tableOff;
-                _hideoutRowOff = rowOff;
-                _hideoutTable = cand;
-                _hideoutOffsetsDiscovered = true;
-                row = candRow; table = cand;
-                return true;
-            }
-        }
-        row = table = 0;
-        return false;
-    }
+    public bool HideoutTableFound => _hideoutRowFound;
 
     private bool FindRewardText(nint row, int textOff, out string text)
     {
@@ -852,13 +808,6 @@ public sealed class Poe2Atlas
         if (!hasLetter) return false;
         text = s;
         return true;
-    }
-
-    private bool HasAnyRowText(nint row)
-    {
-        for (var off = 0; off <= 0x80; off += 2)
-            if (FindRewardText(row, off, out _)) return true;
-        return false;
     }
 
     /// <summary>Read a NUL/garbage-terminated ASCII run at <paramref name="addr"/> (stat ids are ASCII).</summary>
