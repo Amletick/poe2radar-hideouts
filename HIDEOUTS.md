@@ -49,6 +49,15 @@ upstream **v0.21.0**, with additions focused on Atlas hideouts plus a quieter de
 **Icon**
 - `src/POE2Radar.Overlay/Assets/app.ico` embedded as the exe icon and used for the tray icon.
 
+**Russian UI (optional, "Special for silly Fotoshka")**
+- `RadarSettings.RussianLanguage` (`russianLanguage` in `/api/settings`) enables the Russian
+  interface. Toggle in **Settings → Language → Russian translation**; the dashboard reloads and
+  the in-overlay labels / tray menu switch immediately.
+- Dashboard translation lives in `Web/DashboardRussian.cs` (dictionary + runtime DOM/attribute
+  translator; game data like map/item/mod names stays in English).
+- Overlay / tray strings use `UiText.T(...)` (`UiText.cs`): hideout kind labels, navigation filters,
+  monolith / currency-exchange / Sekhemas / battlefield panels, tray tooltip and menu.
+
 ## Build
 
 Requires the .NET 10 SDK (project targets `net10.0-windows`).

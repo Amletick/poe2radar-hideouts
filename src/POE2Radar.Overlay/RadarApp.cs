@@ -317,6 +317,7 @@ public sealed class RadarApp : IDisposable
         _process = process;
         _reader = reader;
         _settings = RadarSettings.Load();
+        UiText.Russian = _settings.RussianLanguage;
         _inputEnabled = inputEnabled;
         _autoFlask = inputEnabled && _settings.AutoFlaskEnabled;
         Console.WriteLine($"Settings: {RadarSettings.FilePath}");

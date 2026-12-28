@@ -576,6 +576,7 @@ public sealed class ApiServer : IDisposable
         lifeKey = _settings.LifeKey,
         manaKey = _settings.ManaKey,
         apiPort = _settings.ApiPort, // display only — changing it needs a restart
+        russianLanguage = _settings.RussianLanguage, // Russian UI translation (dashboard + overlay labels)
         styles = _settings.Styles,   // per-item icon shapes/colors/sizes + mechanic overrides
         hpBars = _settings.HpBars,   // monster HP-bar geometry (width/height/offset)
         terrain = _settings.Terrain, // walkable-terrain bitmap colors/transparency
@@ -612,6 +613,7 @@ public sealed class ApiServer : IDisposable
                 case "hideJunk" when TryBool(p.Value, out var b): _settings.HideJunk = b; applied.Add(p.Name); break;
                 case "showPath" when TryBool(p.Value, out var b): _settings.ShowPath = b; applied.Add(p.Name); break;
                 case "alwaysShowOverlay" when TryBool(p.Value, out var b): _settings.AlwaysShowOverlay = b; applied.Add(p.Name); break;
+                case "russianLanguage" when TryBool(p.Value, out var b): _settings.RussianLanguage = b; UiText.Russian = b; applied.Add(p.Name); break;
                 case "useCuratedLandmarks" when TryBool(p.Value, out var b): _settings.UseCuratedLandmarks = b; applied.Add(p.Name); break;
                 case "landmarkClusterGap" when TryInt(p.Value, out var n): _settings.LandmarkClusterGap = Math.Clamp(n, 0, 64); applied.Add(p.Name); break;
                 case "scaleMul" when TryFloat(p.Value, out var f): _settings.ScaleMul = f; applied.Add(p.Name); break;

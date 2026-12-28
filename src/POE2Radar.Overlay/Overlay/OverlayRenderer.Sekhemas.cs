@@ -160,25 +160,25 @@ public sealed partial class OverlayRenderer
             SekhemasAdvisor.Profile.NoHit => "No-hit",
             _ => plan.Profile.ToString()
         };
-        TrialText(rt, "Recommended next", _trialCaption!, x + inset, headingY, contentWidth * 0.31f, 15f * scale, TrialAccent);
-        TrialText(rt, next.Type.Length > 0 ? next.Type : "Unrevealed room", _trialHeading!, x + inset, valueY, contentWidth * 0.31f - 6 * scale, 26f * scale, ColText);
-        TrialText(rt, "Reward", _trialCaption!, rewardX, headingY, contentWidth * 0.33f, 15f * scale, TrialMuted);
-        TrialText(rt, next.Reward.Length > 0 ? next.Reward : "Unrevealed", _trialBody!, rewardX, valueY + 2 * scale, contentWidth * 0.33f - 6 * scale, 23f * scale, TrialGold);
-        TrialText(rt, "Affliction", _trialCaption!, afflictionX, headingY, contentWidth * 0.36f, 15f * scale, TrialMuted);
-        TrialText(rt, next.Affliction.Length > 0 ? next.Affliction : next.Type.Length > 0 ? "None shown" : "Unrevealed",
+        TrialText(rt, UiText.T("Recommended next"), _trialCaption!, x + inset, headingY, contentWidth * 0.31f, 15f * scale, TrialAccent);
+        TrialText(rt, next.Type.Length > 0 ? next.Type : UiText.T("Unrevealed room"), _trialHeading!, x + inset, valueY, contentWidth * 0.31f - 6 * scale, 26f * scale, ColText);
+        TrialText(rt, UiText.T("Reward"), _trialCaption!, rewardX, headingY, contentWidth * 0.33f, 15f * scale, TrialMuted);
+        TrialText(rt, next.Reward.Length > 0 ? next.Reward : UiText.T("Unrevealed"), _trialBody!, rewardX, valueY + 2 * scale, contentWidth * 0.33f - 6 * scale, 23f * scale, TrialGold);
+        TrialText(rt, UiText.T("Affliction"), _trialCaption!, afflictionX, headingY, contentWidth * 0.36f, 15f * scale, TrialMuted);
+        TrialText(rt, next.Affliction.Length > 0 ? next.Affliction : next.Type.Length > 0 ? UiText.T("None shown") : UiText.T("Unrevealed"),
             _trialBody!, afflictionX, valueY + 2 * scale, contentWidth * 0.36f, 23f * scale, next.Affliction.Length > 0 ? TrialGold : ColText);
 
         var footerY = y + 51f * scale;
-        TrialText(rt, profile, _trialCaption!, x + inset, footerY, contentWidth * 0.31f, 16f * scale, TrialMuted);
+        TrialText(rt, UiText.T(profile), _trialCaption!, x + inset, footerY, contentWidth * 0.31f, 16f * scale, TrialMuted);
         _bStyle.Color = TrialAccent;
         var legend = new NumVec2(rewardX, footerY + 8f * scale);
         rt.DrawLine(legend, legend + new NumVec2(22f * scale, 0), _bStyle, 2f * scale);
-        TrialText(rt, "Revealed route", _trialCaption!, rewardX + 29f * scale, footerY, contentWidth * 0.33f - 29f * scale, 16f * scale, TrialMuted);
+        TrialText(rt, UiText.T("Revealed route"), _trialCaption!, rewardX + 29f * scale, footerY, contentWidth * 0.33f - 29f * scale, 16f * scale, TrialMuted);
         _bStyle.Color = TrialForecast;
         var future = new NumVec2(afflictionX, footerY + 8f * scale);
         rt.DrawLine(future, future + new NumVec2(7f * scale, 0), _bStyle, 1.8f * scale);
         rt.DrawLine(future + new NumVec2(12f * scale, 0), future + new NumVec2(19f * scale, 0), _bStyle, 1.8f * scale);
-        TrialText(rt, "Unrevealed route", _trialCaption!, afflictionX + 27f * scale, footerY, contentWidth * 0.36f - 27f * scale, 16f * scale, TrialMuted);
+        TrialText(rt, UiText.T("Unrevealed route"), _trialCaption!, afflictionX + 27f * scale, footerY, contentWidth * 0.36f - 27f * scale, 16f * scale, TrialMuted);
     }
 
     private void TrialText(ID2D1RenderTarget rt, string text, IDWriteTextFormat format,

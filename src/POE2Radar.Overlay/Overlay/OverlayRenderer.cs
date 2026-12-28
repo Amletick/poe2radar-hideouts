@@ -295,6 +295,7 @@ public sealed partial class OverlayRenderer : IDisposable
         float ccx = W * 0.5f, ccy = H * 0.5f;
         foreach (var n in marks)
         {
+            var label = n.Label != null ? UiText.T(n.Label) : null;
             var w = h6 * n.X + h7 * n.Y + 1f;
             if (MathF.Abs(w) < 1e-6f) continue;
             var sx = (h0 * n.X + h1 * n.Y + h2) / w;
@@ -305,7 +306,7 @@ public sealed partial class OverlayRenderer : IDisposable
             // OFF-SCREEN: if this map has the arrow rule, draw an edge arrow pointing toward it; else skip.
             if (!onScreen)
             {
-                if (n.Arrow) DrawAtlasArrow(rt, sx, sy, ccx, ccy, W, H, col, n.Label);
+                if (n.Arrow) DrawAtlasArrow(rt, sx, sy, ccx, ccy, W, H, col, label);
                 continue;
             }
 
@@ -349,7 +350,7 @@ public sealed partial class OverlayRenderer : IDisposable
                 DrawAtlasContentIcons(rt, n.ContentIcons, sx, sy - ringR, ctx.AtlasContentIconSize);
             }
 
-            var label = n.Label ?? (ctx.AtlasDrawAll && n.IconType > 0 ? n.IconType.ToString() : null);
+            if (label == null && ctx.AtlasDrawAll && n.IconType > 0) label = n.IconType.ToString();
             if (label != null)
             {
                 // Backing chip behind the label (improvement 2) so map names stay readable over the busy
@@ -827,7 +828,7 @@ public sealed partial class OverlayRenderer : IDisposable
             // Collapsed: just the clickable header bar, keeping the count visible for quick reference.
             float ch = pad * 2f + titleH;
             rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + ch), _bPanel!);
-            rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
+            rt.DrawText($"{caret}{UiText.T("Monoliths")} ({monos.Count})", _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
             _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + ch), "mono-collapse"));
             return;
         }
@@ -843,7 +844,7 @@ public sealed partial class OverlayRenderer : IDisposable
         rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
 
         float cy = y + pad;
-        rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
+        rt.DrawText($"{caret}{UiText.T("Monoliths")} ({monos.Count})", _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
         _legendRowRects.Add((new Vortice.RawRectF(x, cy, x + w, cy + titleH), "mono-collapse"));
         cy += titleH;
         foreach (var m in list)
@@ -895,7 +896,7 @@ public sealed partial class OverlayRenderer : IDisposable
             _bStyle!.Color = ColExchangeGold;
             rt.FillRectangle(new Vortice.RawRectF(tx, anchorY + tabH - 2f, tx + tabW, anchorY + tabH), _bStyle);  // gold underline
             _bStyle.Color = ColExchangeFill;
-            rt.DrawText("+ Sell Guide", _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(UiText.T("+ Sell Guide"), _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
             _legendRowRects.Add((tab, "exchange-collapse"));
             return;
         }
@@ -921,7 +922,7 @@ public sealed partial class OverlayRenderer : IDisposable
         _legendRowRects.Add((new Vortice.RawRectF(bx - 3f, y + 2f, x + w, y + 19f), "exchange-collapse"));
 
         // Title + Kalguur-gold accent rule (the signature PoE touch); leave room for the X.
-        rt.DrawText("Currency Exchange", _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T("Currency Exchange"), _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
         cy += titleH;
         _bStyle.Color = ColExchangeGold;
         rt.FillRectangle(new Vortice.RawRectF(lx, cy + 1f, rx, cy + 2.5f), _bStyle);
@@ -945,8 +946,8 @@ public sealed partial class OverlayRenderer : IDisposable
         // Depth ladder header + bars (the signature). ratio | bar∝volume | cumulative.
         cy += sepH;
         _bStyle.Color = ColExchangeDim;
-        rt.DrawText("want:have", _tf!, new Rect(lx, cy, lx + 76f, cy + headH), _bStyle, DrawTextOptions.Clip);
-        rt.DrawText("stock (total)", _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T("want:have"), _tf!, new Rect(lx, cy, lx + 76f, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T("stock (total)"), _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
         cy += headH;
 
         const float ratioW = 76f, cumW = 74f, barGap = 6f;
@@ -1571,9 +1572,9 @@ public sealed partial class OverlayRenderer : IDisposable
                 }
                 y += NavRowH;
             }
-            DrawFilters([(auto.Enabled ? "Auto on" : "Auto off", "enabled", auto.Enabled), ("Exit", "transitions", auto.Transitions),
-                ("Boss", "bosses", auto.Bosses), ("WP", "waypoints", auto.Waypoints)]);
-            DrawFilters([("Check", "checkpoints", auto.Checkpoints), ("Rewards", "rewards", auto.Rewards), ("Mechanics", "mechanics", auto.Mechanics)]);
+            DrawFilters([(UiText.T(auto.Enabled ? "Auto on" : "Auto off"), "enabled", auto.Enabled), (UiText.T("Exit"), "transitions", auto.Transitions),
+                (UiText.T("Boss"), "bosses", auto.Bosses), (UiText.T("WP"), "waypoints", auto.Waypoints)]);
+            DrawFilters([(UiText.T("Check"), "checkpoints", auto.Checkpoints), (UiText.T("Rewards"), "rewards", auto.Rewards), (UiText.T("Mechanics"), "mechanics", auto.Mechanics)]);
         }
         // Keep selected targets accessible even when a large campaign area produces more rows than fit.
         var visible = clipped ? ctx.Legend.OrderByDescending(r => r.IsSelected).Take(Math.Max(0, rowCount - 1)) : ctx.Legend.AsEnumerable();
@@ -1605,7 +1606,7 @@ public sealed partial class OverlayRenderer : IDisposable
             y += NavRowH;
         }
         if (clipped && rowCount > 0)
-            rt.DrawText("More targets in dashboard", _tf!, new Rect(left + NavPad, y, left + panelW - 4, y + NavRowH), _bOther!, DrawTextOptions.Clip);
+            rt.DrawText(UiText.T("More targets in dashboard"), _tf!, new Rect(left + NavPad, y, left + panelW - 4, y + NavRowH), _bOther!, DrawTextOptions.Clip);
     }
 
     private static Color4 WithAlpha(Color4 c, float a) => new(c.R, c.G, c.B, a);

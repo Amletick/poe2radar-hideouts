@@ -212,6 +212,9 @@ public sealed class RadarSettings
     // ── HTTP API. ──
     public int ApiPort { get; set; } = 7777;
 
+    // ── Russian UI translation (dashboard + in-overlay labels / tray menu). "Special for silly Fotoshka". ──
+    public bool RussianLanguage { get; set; } = false;
+
     // ── Per-item icon styling (shape / color / opacity / size) + metadata-matched "mechanic"
     //    overrides. Defaults reproduce the original hardcoded look exactly. ──
     public RadarStyles Styles { get; set; } = new();

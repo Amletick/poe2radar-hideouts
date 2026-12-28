@@ -10,7 +10,7 @@ namespace POE2Radar.Overlay.Web;
 /// </summary>
 internal static class DashboardHtml
 {
-    public const string Page = """
+    private const string PageHtml = """
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -358,6 +358,7 @@ internal static class DashboardHtml
   <header>
     <div class="mark">
       <h1>POE2RADAR</h1>
+      <div class="sub" id="markSub" hidden>Special for silly Fotoshka</div>
     </div>
     <div class="hgap"></div>
     <div class="area-chip" id="areaChip">— <b>·</b></div>
@@ -649,6 +650,11 @@ internal static class DashboardHtml
 
       <section class="view" data-view="settings" hidden>
         <div class="panel-grid">
+          <div class="card" style="grid-column:1/-1">
+            <h3>Language <span class="tag">&middot; Special for silly Fotoshka</span></h3>
+            <div class="row"><div class="rl">Russian translation<small>Translate the whole interface to Russian. Special for silly Fotoshka.</small></div>
+              <label class="sw"><input type="checkbox" data-set="russianLanguage"><span class="track"></span><span class="knob"></span></label></div>
+          </div>
           <div class="card">
             <h3>Radar Display</h3>
             <div class="row"><div class="rl">Show terrain<small>walkable-terrain bitmap</small></div>
@@ -909,6 +915,7 @@ internal static class DashboardHtml
   </div>
 </div>
 
+<!--RU_SCRIPT-->
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -931,7 +938,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
 
 /* ── polling (left rail vitals/zone/census) ── */
 async function getJSON(u){ const r=await fetch(u,{cache:'no-store'}); if(!r.ok) throw 0; return r.json(); }
-function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = live?'live':'offline'; }
+function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = live?T('live'):T('offline'); }
 
 async function tick(){
   try{
@@ -1034,7 +1041,7 @@ function renderItemHighlights(){
   list.innerHTML=(ih.rules||[]).map((r,i)=>`<div class="mechrow" data-i="${i}">
     <div class="top"><label class="sw"><input type="checkbox" data-ihr="enabled"${r.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
       <input class="mname" data-ihr="name" value="${esc(r.name)}" aria-label="Rule name"><input type="color" data-ihr="color" value="${esc(r.color)}"><button type="button" class="chip ih-delete">×</button></div>
-    <div class="row"><div class="rl">Panel / badge</div><select data-ihr="scope">${['Both','Npc','Stash'].map(s=>`<option${r.scope===s?' selected':''}>${s}</option>`).join('')}</select><input class="mname" data-ihr="badge" value="${esc(r.badge)}" aria-label="Badge"></div>
+    <div class="row"><div class="rl">${esc(T('Panel / badge'))}</div><select data-ihr="scope">${['Both','Npc','Stash'].map(s=>`<option value="${s}"${r.scope===s?' selected':''}>${esc(T(s))}</option>`).join('')}</select><input class="mname" data-ihr="badge" value="${esc(r.badge)}" aria-label="Badge"></div>
     <input class="matchin" data-ihr="itemTypes" value="${esc((r.itemTypes||[]).join(', '))}" placeholder="Item types, comma-separated (any if blank)">
     <input class="matchin" data-ihr="rarities" value="${esc((r.rarities||[]).join(', '))}" placeholder="Rarities (Normal, Magic, Rare, Unique)">
     <input class="matchin" data-ihr="modClauses" value="${esc((r.modClauses||[]).join(', '))}" placeholder="Mods: Life>=25+Resistance>=10, Spirit>=10">
@@ -1054,7 +1061,7 @@ function renderItemHighlights(){
   });
   $('#ihAdd').onclick=()=>{
     ih.rules=ih.rules||[]; if(ih.rules.length>=32) return;
-    ih.rules.push({id:'rule-'+Date.now(),name:'New rule',badge:'Item',scope:'Both',enabled:true,color:'#ffd926',itemTypes:[],rarities:[],modClauses:[],minSockets:0});
+    ih.rules.push({id:'rule-'+Date.now(),name:T('New rule'),badge:T('Item'),scope:'Both',enabled:true,color:'#ffd926',itemTypes:[],rarities:[],modClauses:[],minSockets:0});
     renderItemHighlights();saveItemHighlights();
   };
 }
@@ -1099,11 +1106,11 @@ async function pollPrices(){
   try{
     const p = await getJSON('/api/prices');
     const st = $('#priceStatus'); const lg = $('#giLeague');
-    if(lg && p.league) lg.placeholder = p.league + ' (auto)';
+    if(lg && p.league) lg.placeholder = p.league + (RU_ON?' (авто)':' (auto)');
     if(st){
       st.textContent = p.loaded
-        ? `${p.league||'?'} — ${p.count||0} items loaded`
-        : (p.status||'loading…');
+        ? `${p.league||'?'} — ${p.count||0} ${T('items loaded')}`
+        : T(p.status||'loading…');
       st.style.color = p.loaded ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
     }
   }catch(e){}
@@ -1154,6 +1161,7 @@ async function saveSetting(key,val){
 function wireSettings(){
   $$('[data-set]').forEach(el=>{
     const k=el.dataset.set;
+    if(k==='russianLanguage'){ el.onchange=async()=>{ await saveSetting(k,el.checked); location.reload(); }; return; }
     if(el.type==='checkbox') el.onchange=()=>saveSetting(k,el.checked);
     else if(el.classList.contains('keyin')) el.onchange=()=>{ const vk=charToVk(el.value); if(vk) saveSetting(k,vk); el.value=vkToChar(vk); };
     else if(el.tagName==='SELECT') el.onchange=()=>saveSetting(k,el.value); // string value (e.g. flask mode)
@@ -1316,7 +1324,7 @@ function renderMechanics(){
     row.querySelectorAll('.m-cat').forEach(cb=>{ cb.onchange=()=>{
       m.categories=[...row.querySelectorAll('.m-cat:checked')].map(c=>c.dataset.cat);
       cb.closest('.catchip').classList.toggle('on',cb.checked);
-      const h=row.querySelector('.mcats-hint'); if(h) h.textContent=m.categories.length?'':'all types';
+      const h=row.querySelector('.mcats-hint'); if(h) h.textContent=m.categories.length?'':T('all types');
       saveStyles(); }; });
     pk.onclick=()=>openIconPicker(pk,m.shape,n=>{ m.shape=n; refreshPicker(pk,n,m.color); saveStyles(); });
     row.querySelector('.m-color').onchange=e=>{ m.color=e.target.value; refreshPicker(pk,m.shape,m.color); saveStyles(); };
@@ -1347,7 +1355,7 @@ async function loadModVocab(){
     entries=r.entries||((r.mods||[]).map(id=>({id,label:id})));
   }catch(_){}
   let dl=document.getElementById('modVocab');
-  if(!dl){ dl=document.createElement('datalist'); dl.id='modVocab'; document.body.appendChild(dl); }
+  if(!dl){ dl=document.createElement('datalist'); dl.id='modVocab'; dl.setAttribute('data-no-ru',''); document.body.appendChild(dl); }
   dl.replaceChildren(...entries.map(m=>new Option(m.label,m.id)));
   modLabelMap=new Map(entries.map(m=>[m.id.toLowerCase(),m.label]));
 }
@@ -1362,7 +1370,7 @@ function parseModGroups(mods){
 }
 function modRuleSummary(mods){
   const groups=parseModGroups(mods);
-  return groups?groups.map(g=>g.map(modLabel).join(' AND ')).join(' OR '):(mods||[]).join(', ');
+  return groups?groups.map(g=>g.map(modLabel).join(' '+T('AND')+' ')).join(' '+T('OR')+' '):(mods||[]).join(', ');
 }
 function modBuilderHtml(r){
   const groups=parseModGroups(r.mods);
@@ -1410,21 +1418,21 @@ async function saveDrules(){
   try{await drSave;flashF();}catch(e){}
 }
 async function loadDrules(){ try{ const r=await getJSON('/api/display-rules'); drules=r.rules||[]; }catch(e){ drules=[]; } renderDrules(); }
-function drSel(f,l,o,cur){ return `<label class="drsel">${l}<select class="dr-cond" data-f="${f}"><option value=""${!cur?' selected':''}>any</option>`
-  +o.map(x=>`<option${cur===x?' selected':''}>${x}</option>`).join('')+`</select></label>`; }
+function drSel(f,l,o,cur){ return `<label class="drsel">${esc(T(l))}<select class="dr-cond" data-f="${f}"><option value=""${!cur?' selected':''}>${esc(T('any'))}</option>`
+  +o.map(x=>`<option value="${esc(x)}"${cur===x?' selected':''}>${esc(T(x))}</option>`).join('')+`</select></label>`; }
 /* Concise matcher→action summary shown on the collapsed row so the list stays scannable. */
 function drSummary(r){
   const p=[];
-  p.push((r.categories&&r.categories.length)?r.categories.join('/'):'any type');
+  p.push((r.categories&&r.categories.length)?r.categories.map(T).join('/'):T('any type'));
   if(r.match&&r.match.length) p.push('“'+r.match.join(', ')+'”');
-  if(r.mods&&r.mods.length) p.push('mods: '+modRuleSummary(r.mods));
-  ['rarity','reaction','life','chest','poi','encounter'].forEach(f=>{ if(r[f]) p.push(r[f]); });
+  if(r.mods&&r.mods.length) p.push(T('mods:')+' '+modRuleSummary(r.mods));
+  ['rarity','reaction','life','chest','poi','encounter'].forEach(f=>{ if(r[f]) p.push(T(r[f])); });
   return esc(p.join(' · '));
 }
 function drRow(r,i){
   const open=!!r._open, cats=r.categories||[];
-  const badges=(r.hide?'<span class="drbadge hide">hide</span>':'')
-    +(r.navigable?'<span class="drbadge">path</span>':'');
+  const badges=(r.hide?'<span class="drbadge hide">'+T('hide')+'</span>':'')
+    +(r.navigable?'<span class="drbadge">'+T('path')+'</span>':'');
   const body=open?`<div class="drbody">
       <div class="top"><input class="mname dr-name" value="${esc(r.name)}" placeholder="rule name"></div>
       <input class="matchin dr-match" placeholder="match: metadata terms, comma-separated (blank = any)" value="${esc((r.match||[]).join(', '))}">
@@ -1448,7 +1456,7 @@ function drRow(r,i){
       <label class="sw" title="enabled"><input type="checkbox" class="dr-en"${r.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
       <span class="drcaret">${open?'▾':'▸'}</span>
       <span class="drswatch" style="color:${r.color||'#fff'}">${r.hide?'':iconSvg(r.shape,r.color)}</span>
-      <span class="drnm">${esc(r.name||'(unnamed)')}</span>
+      <span class="drnm">${esc(r.name||T('(unnamed)'))}</span>
       <span class="drsum">${drSummary(r)}</span>
       <span class="drbadges">${badges}</span>
       <span class="drord"><button class="ordbtn dr-up" title="higher precedence">▲</button><button class="ordbtn dr-dn" title="lower precedence">▼</button></span>
@@ -1459,7 +1467,7 @@ function drRow(r,i){
 }
 function renderDrules(){
   const host=$('#drList'); if(!host) return;
-  host.innerHTML = drules.length ? drules.map(drRow).join('') : '<div class="row"><div class="rl hint-row">No display rules yet. Add one below.</div></div>';
+  host.innerHTML = drules.length ? drules.map(drRow).join('') : '<div class="row"><div class="rl hint-row">'+T('No display rules yet. Add one below.')+'</div></div>';
   $$('#drList .drrow').forEach(row=>{
     const i=+row.dataset.i, r=drules[i]; if(!r) return;
     const save=saveDrules;
@@ -1486,7 +1494,7 @@ function renderDrules(){
     row.querySelector('.dr-nav').onchange=e=>{ r.navigable=e.target.checked; save(); };
   });
 }
-$('#drAdd')?.addEventListener('click',()=>{ drules.push({enabled:true,name:'New rule',categories:[],match:[],shape:'Circle',color:'#ffd926',opacity:1,size:4,_open:true}); renderDrules(); saveDrules(); });
+$('#drAdd')?.addEventListener('click',()=>{ drules.push({enabled:true,name:T('New rule'),categories:[],match:[],shape:'Circle',color:'#ffd926',opacity:1,size:4,_open:true}); renderDrules(); saveDrules(); });
 
 /* ── Add-rule picker: browse the area's live ENTITIES + terrain TILE names + monster MODS, filter,
    click to seed a rule (entity → entity rule by category; tile → Tile rule; mod → Monster rule whose
@@ -1555,7 +1563,7 @@ function renderPick(){
     +`<span class="picknm">${esc(it.name)}</span><span class="picksub">${esc(it.sub)}</span>`
     +(it.kind==='mod'?`<span class="pickcount">×${it.count}</span>`:'')
     +(it.rarity&&it.rarity!=='NonMonster'?`<span class="pickrar">${esc(it.rarity)}</span>`:'')+`</div>`).join('')
-    : `<div class="pickempty">No matches${(_pickEnts.length+_pickTiles.length===0)?' — are you in game?':''}.</div>`;
+    : `<div class="pickempty">${T('No matches')}${(_pickEnts.length+_pickTiles.length===0)?T(' — are you in game?'):''}.</div>`;
   $$('#pickList .pickrow').forEach(row=>row.onclick=()=>pickItem(items[+row.dataset.i]));
 }
 function pickItem(it){
@@ -1599,7 +1607,7 @@ async function postLandmarks(body){
 }
 function lmRow(e){
   const badge=e.suppressed?'hidden':e.source;
-  const del=e.suppressed?'Restore':(e.source==='user'?'Remove':'Hide');
+  const del=e.suppressed?T('Restore'):(e.source==='user'?T('Remove'):T('Hide'));
   return `<div class="lmrow${e.suppressed?' sup':''}" data-area="${esc(e.area)}" data-pat="${esc(e.pattern)}">
     <span class="lmbadge ${badge}">${badge}</span>
     <span class="lmarea">${esc(e.area)}</span>
@@ -1644,7 +1652,7 @@ $('#lmExport')?.addEventListener('click',async()=>{
 $('#lmImport')?.addEventListener('click',()=>{
   const inp=document.createElement('input'); inp.type='file'; inp.accept='.json,application/json';
   inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return; const rd=new FileReader();
-    rd.onload=()=>{ try{ postLandmarks({import:JSON.parse(rd.result)}); }catch(_){ alert('Invalid JSON file'); } };
+    rd.onload=()=>{ try{ postLandmarks({import:JSON.parse(rd.result)}); }catch(_){ alert(T('Invalid JSON file')); } };
     rd.readAsText(f); };
   inp.click();
 });
@@ -1664,7 +1672,7 @@ async function wireAtlasOpts(){
 function saveAtlasGroups(){ saveSetting('atlasGroups', atlasGroupsData); }
 function renderAtlasGroups(){
   const box=document.querySelector('#atlasGroups'); if(!box) return;
-  if(atlasGroupsData.length===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No groups. Maps in a group draw in its colour when tracked.</span>'; return; }
+  if(atlasGroupsData.length===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">'+T('No groups. Maps in a group draw in its colour when tracked.')+'</span>'; return; }
   box.innerHTML = atlasGroupsData.map((g,i)=>
     '<div style="display:grid;grid-template-columns:130px 44px 1fr 60px;gap:8px;align-items:start;padding:5px 0;border-bottom:1px solid var(--line)">'
     +'<input data-gi="'+i+'" data-gf="name" value="'+esc(g.name)+'" placeholder="group name" style="width:100%">'
@@ -1678,20 +1686,20 @@ function renderAtlasGroups(){
   });
   box.querySelectorAll('[data-gdel]').forEach(b=>b.onclick=()=>{ atlasGroupsData.splice(+b.dataset.gdel,1); renderAtlasGroups(); saveAtlasGroups(); });
 }
-document.querySelector('#atlasGroupAdd')?.addEventListener('click',()=>{ atlasGroupsData.push({name:'New group',color:'#E0B341',maps:[]}); renderAtlasGroups(); saveAtlasGroups(); });
+document.querySelector('#atlasGroupAdd')?.addEventListener('click',()=>{ atlasGroupsData.push({name:T('New group'),color:'#E0B341',maps:[]}); renderAtlasGroups(); saveAtlasGroups(); });
 async function loadAtlas(){
-  $('#atlasStatus').textContent='reading…';
+  $('#atlasStatus').textContent=T('reading…');
   if(!atlasOptsWired){ atlasOptsWired=true; wireAtlasOpts(); }
-  try{ atlasData=await getJSON('/api/atlas'); }catch(e){ atlasData={located:false,note:'request failed'}; }
+  try{ atlasData=await getJSON('/api/atlas'); }catch(e){ atlasData={located:false,note:T('request failed')}; }
   renderAtlas();
 }
 function renderAtlas(){
   const d=atlasData; if(!d){ return; }
   const st=$('#atlasStatus'); const nd=d.nodes;
-  if(!(nd&&nd.total)) st.textContent = d.note || 'atlas closed — open it in-game + Refresh';
-  else st.textContent = nd.total+' nodes · '+nd.hasContent+' with content · '
+  if(!(nd&&nd.total)) st.textContent = T(d.note || 'atlas closed — open it in-game + Refresh');
+  else st.textContent = T(nd.total+' nodes · '+nd.hasContent+' with content · '
         +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters'
-        +' · '+(d.hideouts?.length||0)+' hideouts';
+        +' · '+(d.hideouts?.length||0)+' hideouts');
   // Seed active rules from the overlay (once): tracked + arrow sets. Then render the filter table.
   if(atlasHl===null){ atlasHl=new Set((d.highlightTags||[]).map(t=>t.toLowerCase())); atlasNav=new Set((d.navTags||[]).map(t=>t.toLowerCase())); atlasArrow=new Set((d.arrowTags||[]).map(t=>t.toLowerCase())); }
   renderAtlasHighlight(d);
@@ -1708,7 +1716,7 @@ function catContent(t){ const s=t.toLowerCase(); if(/not shown|\[dnt\]/.test(s))
 function catMap(t){ const s=t.toLowerCase(); if(/citadel/.test(s))return'Citadel'; if(/tower/.test(s))return'Tower'; if(/temple/.test(s))return'Temple'; if(/vaal/.test(s))return'Vaal'; return'Map'; }
 // Per-category colour (badge tint).
 const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d','Atlas Hideout':'#3dd68c',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b',Reward:'#ffd24d'};
-function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:'+c+'26;color:'+c+';border:1px solid '+c+'66">'+esc(cat)+'</span>'; }
+function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:'+c+'26;color:'+c+';border:1px solid '+c+'66">'+esc(T(cat))+'</span>'; }
 // Build the unified filter list (content + map) with {title,count,cat,group}.
 function atlasFilterRows(d){
   const rows=[];
@@ -1726,10 +1734,10 @@ let atlasHlSort={key:'count',dir:-1};
 function renderAtlasHighlight(d){
   const box=$('#atlasHlTable'); if(!box) return;
   let rows=atlasFilterRows(d);
-  if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No filters yet (open the Atlas + Refresh).</span>'; updateHlCount(); return; }
+  if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">'+T('No filters yet (open the Atlas + Refresh).')+'</span>'; updateHlCount(); return; }
   if(atlasGroup!=='all') rows=rows.filter(r=>r.group===atlasGroup);
   const flt=($('#atlasHlFilter')?.value||'').trim().toLowerCase();
-  if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt));
+  if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||T(r.title).toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||T(r.cat).toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt)||T(r.group).toLowerCase().includes(flt));
   if(atlasHlSelOnly) rows=rows.filter(r=>{const k=r.title.toLowerCase(); return atlasHl.has(k)||atlasNav.has(k)||atlasArrow.has(k);});
   const k=atlasHlSort.key, dir=atlasHlSort.dir;
   rows.sort((a,b)=>{
@@ -1748,9 +1756,9 @@ function renderAtlasHighlight(d){
     +'<span data-sort="trk" title="Highlight: ring the map in-game (click to sort)" style="cursor:pointer">&#9745;'+sa('trk')+'</span>'
     +'<span data-sort="nav" title="Nav-to: draw a route to it (click to sort)" style="cursor:pointer">&#8674;'+sa('nav')+'</span>'
     +'<span data-sort="arw" title="Arrow: edge arrow toward it when off-screen (click to sort)" style="cursor:pointer">&#10148;'+sa('arw')+'</span>'
-    +'<span data-sort="title" style="cursor:pointer">Title'+sa('title')+'</span>'
-    +'<span data-sort="count" style="cursor:pointer;text-align:right">Count'+sa('count')+'</span>'
-    +'<span data-sort="cat" style="cursor:pointer">Category'+sa('cat')+'</span></div>';
+    +'<span data-sort="title" style="cursor:pointer">'+T('Title')+sa('title')+'</span>'
+    +'<span data-sort="count" style="cursor:pointer;text-align:right">'+T('Count')+sa('count')+'</span>'
+    +'<span data-sort="cat" style="cursor:pointer">'+T('Category')+sa('cat')+'</span></div>';
   html+=rows.map(r=>{
     const key=r.title.toLowerCase(); const trk=atlasHl.has(key), nav=atlasNav.has(key), arw=atlasArrow.has(key);
     return '<div class="hlrow" data-tag="'+esc(r.title)+'" title="click row = toggle Highlight" style="'+cell+';cursor:pointer;border-bottom:1px solid var(--line)'+((trk||nav||arw)?';background:rgba(60,160,255,.14)':'')+'">'
@@ -1784,7 +1792,7 @@ function renderAtlasHighlight(d){
 function updateHlCount(){
   const box=$('#atlasActive'); if(!box) return;
   const keys=new Set([...(atlasHl||[]),...(atlasNav||[]),...(atlasArrow||[])]);
-  if(keys.size===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No active rules &mdash; click a row or a Quick set.</span>'; return; }
+  if(keys.size===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">'+T('No active rules — click a row or a Quick set.')+'</span>'; return; }
   // Recover original-case titles from the data.
   const titleOf={}; (atlasData?atlasFilterRows(atlasData):[]).forEach(r=>titleOf[r.title.toLowerCase()]=r.title);
   const chip=k=>{ const t=titleOf[k]||k; const marks=(atlasHl.has(k)?'<span title="Highlight">&#9745;</span>':'')+(atlasNav.has(k)?'<span style="color:#3ddc97" title="Nav">&#8674;</span>':'')+(atlasArrow.has(k)?'<span style="color:#e0b341" title="Arrow">&#10148;</span>':'');
@@ -1830,19 +1838,19 @@ $$('#atlasPresets [data-preset]').forEach(b=>b.addEventListener('click',()=>{
 }));
 
 // Hideout rewards panel: every live PlayerAtlasHideout node with its reward + maps-to-run.
-function hideoutStateText(h){ return h.visited ? 'visited' : (h.unlocked ? 'unlocked' : 'fogged'); }
+function hideoutStateText(h){ return h.visited ? T('visited') : (h.unlocked ? T('unlocked') : T('fogged')); }
 function renderHideouts(d){
   const box=$('#hideoutsList'), st=$('#hideoutsStatus'); if(!box) return;
   const all=(d.hideouts||[]);
   if(st) st.textContent = all.length ? (all.length+' found · '+all.filter(h=>h.type==='player').length+' player · '+all.filter(h=>h.type==='atlas-map').length+' atlas map · '+all.filter(h=>h.reward).length+' with reward') : 'none';
-  if(all.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No hideouts on the live atlas (open it in-game + Refresh).</span>'; return; }
+  if(all.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">'+T('No hideouts on the live atlas (open it in-game + Refresh).')+'</span>'; return; }
   const flt=($('#hideoutFilter')?.value||'').trim().toLowerCase();
   const fogOnly=!!$('#hideoutFogOnly')?.checked;
   let list=all;
   if(flt) list=list.filter(h=>((h.reward||'').toLowerCase().includes(flt))||((h.map||'').toLowerCase().includes(flt))
       ||((h.code||'').toLowerCase().includes(flt))||((h.gridX+','+h.gridY).includes(flt)));
   if(fogOnly) list=list.filter(h=>!h.unlocked&&!h.visited);
-  if(list.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No hideouts match the filter (of '+all.length+').</span>'; return; }
+  if(list.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">'+T('No hideouts match the filter (of '+all.length+').')+'</span>'; return; }
   const cell='display:grid;grid-template-columns:90px 1fr 90px 110px 70px;gap:8px;align-items:center;padding:5px 9px';
   let html='<div style="'+cell+';position:sticky;top:0;background:var(--panel,#1a1a1a);border-bottom:1px solid var(--line);font-weight:600;font-size:11px;text-transform:uppercase;opacity:.75"><span>Grid</span><span>Reward</span><span>Maps to run</span><span>State</span><span>Map</span></div>';
   html+=list.map(h=>{
@@ -1854,7 +1862,7 @@ function renderHideouts(d){
       +'<span class="amono">'+h.gridX+','+h.gridY+'</span>'
       +'<span>'+rw+'</span>'
       +'<span class="amono">'+esc(hops)+'</span>'
-      +'<span>'+esc(hideoutStateText(h))+(h.accessible?' · runnable':'')+'</span>'
+      +'<span>'+esc(hideoutStateText(h))+(h.accessible?' · '+T('runnable'):'')+'</span>'
       +'<span title="'+esc(h.map||'')+'">'+esc(h.map||'&mdash;')+'</span></div>';
   }).join('');
   box.innerHTML=html;
@@ -1877,7 +1885,7 @@ function renderAtlasNodes(d, f){
       || (!n.visited&&'unvisited'.includes(f)) || ('biome '+n.biome).includes(f)
       || (n.reward||'').toLowerCase().includes(f)
       || (n.tags||[]).some(t=>t.toLowerCase().includes(f)));   // match on map name + content names + reward
-  if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">No live nodes (open the Atlas in-game, then Refresh).</div>'; return; }
+  if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">'+T('No live nodes (open the Atlas in-game, then Refresh).')+'</div>'; return; }
   // Content nodes first (the interesting ones), then by tag count.
   list=list.slice().sort((a,b)=>((b.tags||[]).length)-((a.tags||[]).length));
   const head='<div class="arow ahead nrow"><span>Map</span><span>Content</span><span>Biome</span><span>Pos</span></div>';
@@ -1893,7 +1901,7 @@ function renderAtlasNodes(d, f){
       +'<span class="amono">('+n.x+','+n.y+')</span></div>';
   }).join('');
   $('#atlasList').innerHTML=head+body
-    +'<div class="hint-row" style="margin-top:10px"><b>Click a node row to highlight it in-game</b> (drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect. Showing '+Math.min(list.length,1200)+' of '+list.length+' nodes.</div>';
+    +'<div class="hint-row" style="margin-top:10px"><b>'+T('Click a node row to highlight it in-game')+'</b> '+T('(drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect. Showing')+' '+Math.min(list.length,1200)+' '+T('of')+' '+list.length+' '+T('nodes.')+'</div>';
   $$('#atlasList .nrow[data-el]').forEach(row=>row.onclick=()=>{
     const el=row.dataset.el;
     if(atlasSel.has(el)) atlasSel.delete(el); else atlasSel.add(el);
@@ -1921,15 +1929,15 @@ function renderState(){
   $('#kAreaName').textContent=areaName||s.areaCode||'—';
   $('#kArea').textContent=s.areaCode||'—';
   const act=s.areaAct||0;
-  $('#kAlvl').textContent=(act?'Act '+act+' · ':'')+(s.areaLevel?('lvl '+s.areaLevel):'—');
-  $('#kMap').textContent=s.mapVisible?'yes':'no';
-  $('#kFlask').textContent=(s.autoFlask?'on':'off')+(s.flask?' · '+s.flask:'');
-  const fs=$('#flaskState'); if(fs) fs.textContent=(s.autoFlask?'ON':'OFF')+(s.flask?' · '+s.flask:'');
+  $('#kAlvl').textContent=(act?T('Act')+' '+act+' · ':'')+(s.areaLevel?(T('lvl')+' '+s.areaLevel):'—');
+  $('#kMap').textContent=s.mapVisible?T('yes'):T('no');
+  $('#kFlask').textContent=(s.autoFlask?T('on'):T('off'))+(s.flask?' · '+s.flask:'');
+  const fs=$('#flaskState'); if(fs) fs.textContent=(s.autoFlask?T('ON'):T('OFF'))+(s.flask?' · '+s.flask:'');
   $('#cEnt').textContent=s.entityCount||0;
   $('#cPoi').textContent=s.poiCount||0;
   $('#cMon').textContent=(s.counts&&s.counts.Monster)||0;
   $('#cLm').textContent=s.landmarkCount||0;
-  $('#areaChip').innerHTML = (areaName||s.areaCode||'—') + ' <b>·</b> ' + (s.inGame?'in game':'town/menu');
+  $('#areaChip').innerHTML = (areaName||s.areaCode||'—') + ' <b>·</b> ' + T(s.inGame?'in game':'town/menu');
 
   // Runeshape monoliths (from /state): each monolith's value-tier header (best ex · anchor · N holes)
   // with its priced reward rows. Sorted server-side by value; hidden when the area has none.
@@ -1940,11 +1948,11 @@ function renderState(){
     ml.innerHTML = monos.map(m=>{
       const tier = (m.bestEx||0)>=30 ? '#66e066' : (m.bestEx||0)>=18 ? '#e6c84d' : '#cfcfcf';
       const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+Math.round(m.bestEx)+' ex</b> · '):'')
-                + esc(m.anchor||'?') + ' · ' + (m.holes||0) + 'h' + (m.collected?' · <span style="opacity:.6">collected</span>':'');
+                + esc(m.anchor||'?') + ' · ' + (m.holes||0) + 'h' + (m.collected?' · <span style="opacity:.6">'+T('collected')+'</span>':'');
       const rows=(m.rewards||[]).filter(r=>r.ex>0).slice(0,6)
         .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+' ex</span></div>').join('');
       return '<div style="margin:0 0 9px"><div style="margin-bottom:2px">'+hdr+'</div>'
-           + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">no priced rewards</span>')+'</div></div>';
+           + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">'+T('no priced rewards')+'</span>')+'</div></div>';
     }).join('');
   } else { mc.hidden=true; ml.innerHTML=''; }
 
@@ -1962,7 +1970,7 @@ async function checkVersion(){
     const v=await getJSON('/api/version');
     if(v && v.updateAvailable){
       const b=$('#updateBanner'); if(!b) return;
-      const m=$('#updateMsg'); if(m) m.textContent=' — '+(v.latest||'')+' (you have v'+(v.current||'?')+')';
+      const m=$('#updateMsg'); if(m) m.textContent=' — '+(v.latest||'')+' ('+T('you have v')+(v.current||'?')+')';
       b.href=v.url||'#'; b.hidden=false; b.style.display='flex';
     }
   }catch(e){}
@@ -2013,7 +2021,7 @@ function renderExpeditionControls(){
       const here = present.has(d.key);
       const style = on ? 'border-color:#e05252;background:rgba(224,82,82,.22);color:#ffaaaa' : '';
       const dot = here ? '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff5555;margin-right:5px" title="Present in current area"></span>' : '';
-      return '<button class="chip'+(on?' on':'')+'" data-warn="'+esc(d.key)+'" style="'+style+'">'+dot+esc(d.label)+'</button>';
+      return '<button class="chip'+(on?' on':'')+'" data-warn="'+esc(d.key)+'" style="'+style+'">'+dot+esc(T(d.label))+'</button>';
     }).join('');
     $$('#expDangerChips [data-warn]').forEach(b=>b.onclick=()=>{
       const k=b.dataset.warn;
@@ -2031,7 +2039,7 @@ function renderExpeditionControls(){
     ut.innerHTML = expData.upsideCatalog.map(u=>{
       const cur = rw[u.key] || {multiplier:u.defMult, increase:u.defInc};
       return '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
-        +'<span>'+esc(u.label)+'</span>'
+        +'<span>'+esc(T(u.label))+'</span>'
         +'<span style="display:flex;gap:4px;align-items:center">'
         +'<span style="opacity:.6">×</span><input class="numin" type="number" step="0.05" min="0" max="10" style="width:52px" data-rwk="'+esc(u.key)+'" data-rwf="multiplier" value="'+cur.multiplier+'">'
         +'<span style="opacity:.6">+</span><input class="numin" type="number" step="0.05" min="0" max="10" style="width:52px" data-rwk="'+esc(u.key)+'" data-rwf="increase" value="'+cur.increase+'">'
@@ -2049,13 +2057,13 @@ function renderExpeditionControls(){
 function renderExpeditionLive(){
   const d = expData; if(!d) return;
   const st = $('#expStatus');
-  if(!d.settings?.enabled) st.textContent = 'Planner disabled';
-  else if(!d.hasEncounter) st.textContent = 'No expedition in area';
-  else if(d.detonated) st.textContent = 'detonated';
-  else st.textContent = (d.isLogbook ? 'Logbook · ' : 'Map · ') + d.searchState;
+  if(!d.settings?.enabled) st.textContent = T('Planner disabled');
+  else if(!d.hasEncounter) st.textContent = T('No expedition in area');
+  else if(d.detonated) st.textContent = T('detonated');
+  else st.textContent = T(d.isLogbook ? 'Logbook' : 'Map') + ' · ' + T(d.searchState);
 
   const btnStart = $('#expStart'), btnStop = $('#expStop');
-  if(btnStart){ btnStart.disabled = !!d.startBlockedReason; btnStart.title=d.startBlockedReason||''; }
+  if(btnStart){ btnStart.disabled = !!d.startBlockedReason; btnStart.title=d.startBlockedReason?T(d.startBlockedReason):''; }
   if(btnStop) btnStop.hidden = d.searchState !== 'searching';
 
   const present = new Set(d.presentDangerKeys || []);
@@ -2067,31 +2075,31 @@ function renderExpeditionLive(){
   const sum = $('#expSummary');
   if(sum){
     if(!d.hasEncounter){
-      sum.innerHTML = '<span style="opacity:.65;font-size:12px">Enter a map or Logbook with an Expedition encounter to scan remnants and plan explosive placement.</span>';
+      sum.innerHTML = '<span style="opacity:.65;font-size:12px">'+T('Enter a map or Logbook with an Expedition encounter to scan remnants and plan explosive placement.')+'</span>';
     } else {
       const chip = (k,v,col)=>'<span class="chip" style="cursor:default'+(col?';color:'+col:'')+'">'+k+': <b>'+v+'</b></span>';
       sum.innerHTML =
-        chip('Explosives', d.counterVerified ? d.remainingExplosives+'/'+d.totalExplosives : 'HUD count unavailable', '#ffd24d') +
-        chip('Radius', Math.round(d.radiusGrid)+'g'+(d.radiusBonusPct?' (+'+d.radiusBonusPct+'%)':'')) +
-        chip('Range', Math.round(d.rangeGrid)+'g'+(d.rangeBonusPct?' (+'+d.rangeBonusPct+'%)':'')) +
-        chip('Remnants', d.remnantCount) +
-        chip('Runic', d.runicCount, '#73a6ff') +
-        chip('Chests', d.chestCount, '#e6c84d') +
-        (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+' ex)', '#66e066') : '') +
-        (d.caveCount ? chip('Caves', d.caveCount, '#66e066') : '') +
-        (d.bossCount ? chip('Boss', d.bossCount, '#ff7300') : '') +
-        (d.warningCount ? chip('Avoid (Red X)', d.warningCount, '#ff6666') : '');
+        chip(T('Explosives'), d.counterVerified ? d.remainingExplosives+'/'+d.totalExplosives : T('HUD count unavailable'), '#ffd24d') +
+        chip(T('Radius'), Math.round(d.radiusGrid)+'g'+(d.radiusBonusPct?' (+'+d.radiusBonusPct+'%)':'')) +
+        chip(T('Range'), Math.round(d.rangeGrid)+'g'+(d.rangeBonusPct?' (+'+d.rangeBonusPct+'%)':'')) +
+        chip(T('Remnants'), d.remnantCount) +
+        chip(T('Runic'), d.runicCount, '#73a6ff') +
+        chip(T('Chests'), d.chestCount, '#e6c84d') +
+        (d.monolithCount ? chip(T('Monoliths'), d.monolithCount+' ('+Math.round(d.monolithTotalEx)+' ex)', '#66e066') : '') +
+        (d.caveCount ? chip(T('Caves'), d.caveCount, '#66e066') : '') +
+        (d.bossCount ? chip(T('Boss'), d.bossCount, '#ff7300') : '') +
+        (d.warningCount ? chip(T('Avoid (Red X)'), d.warningCount, '#ff6666') : '');
     }
   }
 
   const sw = $('#expStepsWrap'), tbl = $('#expStepsTbl'), hdr = $('#expScoreHdr');
   if(d.plan && d.plan.steps && d.plan.steps.length){
     sw.hidden = false;
-    hdr.innerHTML = 'Best Score: <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
-      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+' ex</b>' : '')
-      + ' · '+d.plan.iterations+' iters · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
-      + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">WARNING: '+d.plan.warningsHit+' avoided remnant(s) hit</b>' : ' · <span style="color:#66e066">0 warnings hit</span>');
-    tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>Grid</th><th>+Score</th><th>Running</th><th>+Rem</th><th>+Loot</th><th>Warn</th><th>High-Value Capture</th></tr>'
+    hdr.innerHTML = T('Best Score')+': <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
+      + (d.plan.totalMonolithEx>0 ? ' · '+T('Captured Monoliths')+': <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+' ex</b>' : '')
+      + ' · '+d.plan.iterations+' '+T('iters')+' · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
+      + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">'+T('WARNING:')+' '+d.plan.warningsHit+' '+T('avoided remnant(s) hit')+'</b>' : ' · <span style="color:#66e066">'+T('0 warnings hit')+'</span>');
+    tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>'+T('Grid')+'</th><th>'+T('+Score')+'</th><th>'+T('Running')+'</th><th>'+T('+Rem')+'</th><th>'+T('+Loot')+'</th><th>'+T('Warn')+'</th><th>'+T('High-Value Capture')+'</th></tr>'
       + d.plan.steps.map(s=>'<tr style="border-bottom:1px solid rgba(255,255,255,.05)">'
         +'<td style="padding:3px 6px;color:#ffd24d">#'+s.index+'</td>'
         +'<td style="padding:3px 6px">('+s.x+','+s.y+')</td>'
@@ -2111,7 +2119,7 @@ function renderExpeditionLive(){
       const bdr = bad ? 'border-color:#e05252;background:rgba(224,82,82,.10)' : '';
       return '<div style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;'+bdr+'">'
         +'<div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="opacity:.7">('+r.x+','+r.y+')</span>'
-        +(bad ? '<b style="color:#ff6666">X '+esc(r.warning)+'</b>' : '<span style="color:#66e066">Safe</span>')+'</div>'
+        +(bad ? '<b style="color:#ff6666">X '+esc(T(r.warning))+'</b>' : '<span style="color:#66e066">'+T('Safe')+'</span>')+'</div>'
         +'<div style="opacity:.85;line-height:1.35">'+r.mods.map(m=>'<span style="color:'+(m.startsWith('-')?'#f28b82':'#81c995')+'">'+esc(m)+'</span>').join(' · ')+'</div></div>';
     }).join('');
   } else { rw.hidden = true; }
@@ -2128,12 +2136,17 @@ function wireExpedition(){
   $$('[data-exps]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exps]=el.value; saveExpedition(); }));
 }
 
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
-loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
-tick(); setInterval(tick, 1000);
-checkVersion();
+(async()=>{
+  try{ const s=await getJSON('/api/settings'); if(s&&s.russianLanguage) enableRu(); }catch(e){}
+  wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
+  loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
+  tick(); setInterval(tick, 1000);
+  checkVersion();
+})();
 </script>
 </body>
 </html>
 """;
+
+    public static readonly string Page = PageHtml.Replace("<!--RU_SCRIPT-->", DashboardRussian.Script);
 }
