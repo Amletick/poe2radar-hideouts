@@ -1,9 +1,9 @@
 diff --git a/HIDEOUTS.md b/HIDEOUTS.md
 new file mode 100644
-index 0000000..77972b9
+index 0000000..031e8c8
 --- /dev/null
 +++ b/HIDEOUTS.md
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,96 @@
 +# Hideout rewards fork (POE2Radar + hideout reward reader)
 +
 +This is a fork of [Sikaka/POE2Radar](https://github.com/Sikaka/POE2Radar) (MIT), pinned to
@@ -55,6 +55,15 @@ index 0000000..77972b9
 +**Icon**
 +- `src/POE2Radar.Overlay/Assets/app.ico` embedded as the exe icon and used for the tray icon.
 +
++**Russian UI (optional, "Special for silly Fotoshka")**
++- `RadarSettings.RussianLanguage` (`russianLanguage` in `/api/settings`) enables the Russian
++  interface. Toggle in **Settings → Language → Russian translation**; the dashboard reloads and
++  the in-overlay labels / tray menu switch immediately.
++- Dashboard translation lives in `Web/DashboardRussian.cs` (dictionary + runtime DOM/attribute
++  translator; game data like map/item/mod names stays in English).
++- Overlay / tray strings use `UiText.T(...)` (`UiText.cs`): hideout kind labels, navigation filters,
++  monolith / currency-exchange / Sekhemas / battlefield panels, tray tooltip and menu.
++
 +## Build
 +
 +Requires the .NET 10 SDK (project targets `net10.0-windows`).
@@ -88,6 +97,9 @@ index 0000000..77972b9
 +- If the reward reader cannot find the reward row on a future patch, the hideouts card still lists
 +  hideouts (kind `Player Hideout`) but with an empty reward; re-check `AtlasHideout` in
 +  `Poe2Offsets.cs`.
++- Ritual reward pricing also covers the **Nameless Rite** Favours window: the window signature now
++  matches `Favours` and `Tribute` (e.g. `0 Tribute`) in addition to `Rituals Remaining` /
++  `OFFER TRIBUTE TO THE KING`.
 diff --git a/README.md b/README.md
 index d04efbf..a9d1e3f 100644
 --- a/README.md
@@ -321,6 +333,28 @@ index 1505059..e4a84f7 100644
      }
  
      /// <summary>Read a NUL/garbage-terminated ASCII run at <paramref name="addr"/> (stat ids are ASCII).</summary>
+diff --git a/src/POE2Radar.Core/Game/Poe2Live.cs b/src/POE2Radar.Core/Game/Poe2Live.cs
+index 244a145..b2a49c9 100644
+--- a/src/POE2Radar.Core/Game/Poe2Live.cs
++++ b/src/POE2Radar.Core/Game/Poe2Live.cs
+@@ -1441,7 +1441,7 @@ public sealed partial class Poe2Live
+             if (ChildSpan(el, out var f, out var nn))
+                 for (long k = 0; k < nn; k++) queue.Enqueue(Ptr(f + (nint)(k * 8)));
+             var text = ReadStdWString(el + Poe2.UiElement.Text).Trim();
+-            if (signatures.Count < 8 && IsRewardWindowSignature(text)) signatures.Add((el, IsWarRewardSignature(text)));
++            if (text.Length > 0 && signatures.Count < 8 && IsRewardWindowSignature(text)) signatures.Add((el, IsWarRewardSignature(text)));
+         }
+         if (signatures.Count == 0) return result;   // shop closed
+ 
+@@ -1495,6 +1495,8 @@ public sealed partial class Poe2Live
+     private static bool IsRewardWindowSignature(string text) =>
+         text.Contains("Rituals Remaining", StringComparison.OrdinalIgnoreCase) ||
+         text.Contains("tribute to the king", StringComparison.OrdinalIgnoreCase) ||
++        text.Contains("Tribute", StringComparison.OrdinalIgnoreCase) ||          // Nameless Rite shop ("0 Tribute")
++        string.Equals(text, "Favours", StringComparison.OrdinalIgnoreCase) ||    // Nameless Rite window title
+         IsWarRewardSignature(text);
+ 
+     private static bool IsWarRewardSignature(string text) =>
 diff --git a/src/POE2Radar.Core/Game/Poe2Offsets.cs b/src/POE2Radar.Core/Game/Poe2Offsets.cs
 index 1a22814..bdd07a7 100644
 --- a/src/POE2Radar.Core/Game/Poe2Offsets.cs
@@ -364,7 +398,7 @@ new file mode 100644
 index 0000000..fea8ab1
 Binary files /dev/null and b/src/POE2Radar.Overlay/Assets/app.ico differ
 diff --git a/src/POE2Radar.Overlay/Config/RadarSettings.cs b/src/POE2Radar.Overlay/Config/RadarSettings.cs
-index 6666077..504ed34 100644
+index 6666077..16e854c 100644
 --- a/src/POE2Radar.Overlay/Config/RadarSettings.cs
 +++ b/src/POE2Radar.Overlay/Config/RadarSettings.cs
 @@ -25,7 +25,7 @@ public sealed class RadarSettings
@@ -523,7 +557,17 @@ index 6666077..504ed34 100644
  
      // F8 saves the user's choice across launches. Normal launches use this default when no choice is saved.
      public bool AutoFlaskEnabled { get; set; } = true;
-@@ -221,7 +225,7 @@ public sealed class RadarSettings
+@@ -208,6 +212,9 @@ public sealed class RadarSettings
+     // ── HTTP API. ──
+     public int ApiPort { get; set; } = 7777;
+ 
++    // ── Russian UI translation (dashboard + in-overlay labels / tray menu). "Special for silly Fotoshka". ──
++    public bool RussianLanguage { get; set; } = false;
++
+     // ── Per-item icon styling (shape / color / opacity / size) + metadata-matched "mechanic"
+     //    overrides. Defaults reproduce the original hardcoded look exactly. ──
+     public RadarStyles Styles { get; set; } = new();
+@@ -221,7 +228,7 @@ public sealed class RadarSettings
  
      // ── Ground-item value overlay (unique drops): name + price over the loot icon, border if above value. ──
      public GroundItemSettings GroundItems { get; set; } = new();
@@ -532,7 +576,7 @@ index 6666077..504ed34 100644
  
      // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
      public HoverPriceSettings HoverPrice { get; set; } = new();
-@@ -499,7 +503,7 @@ public sealed class MonolithSettings
+@@ -499,7 +506,7 @@ public sealed class MonolithSettings
  /// </summary>
  public sealed class CurrencyExchangeSettings
  {
@@ -541,7 +585,7 @@ index 6666077..504ed34 100644
      public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
      public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
  }
-@@ -531,8 +535,8 @@ public sealed record ExpeditionSettings
+@@ -531,8 +538,8 @@ public sealed record ExpeditionSettings
      public bool ShowPlannedCircles { get; set; } = true;
      public bool ShowPlacedCircles { get; set; } = true;
      public bool MergeOverlappingCircles { get; set; } = true;
@@ -552,7 +596,7 @@ index 6666077..504ed34 100644
      public bool ShowWarningRemnants { get; set; } = true;
      public bool HideNavPathsInExpedition { get; set; }
      public string CalculateHotkey { get; set; } = "F5";
-@@ -660,11 +664,7 @@ public sealed class GroundItemSettings
+@@ -660,11 +667,7 @@ public sealed class GroundItemSettings
      public bool AnchorValuesToTags { get; set; } = true;
      // Which item-value category GROUPS get a ground label (see RadarApp.CategoryGroup). Default: uniques +
      // the high-value stackables. Empty list ⇒ nothing shows.
@@ -565,7 +609,7 @@ index 6666077..504ed34 100644
  }
  
  /// <summary>Optional local build-fit hints while inspecting rare gear.</summary>
-@@ -683,7 +683,7 @@ public sealed class RareScoringSettings
+@@ -683,7 +686,7 @@ public sealed class RareScoringSettings
  /// item shows.</summary>
  public sealed class HoverPriceSettings
  {
@@ -574,7 +618,7 @@ index 6666077..504ed34 100644
      public bool ShowItemInspection { get; set; }
      public double HighlightMinEx { get; set; } = 10.0;   // emphasize the chip when the (stack) value ≥ this many Exalted
  }
-@@ -701,17 +701,17 @@ public sealed class RadarStyles
+@@ -701,17 +704,17 @@ public sealed class RadarStyles
      public IconStyle MonsterUnique { get; set; } = new("Skull",    "#FF7300", 1.00f, 8.0f);
  
      // Other entity categories.
@@ -614,8 +658,146 @@ index 2ce2474..3cf161d 100644
      [DllImport("user32.dll")]
      public static extern nint CreatePopupMenu();
  
+diff --git a/src/POE2Radar.Overlay/Overlay/OverlayRenderer.Sekhemas.cs b/src/POE2Radar.Overlay/Overlay/OverlayRenderer.Sekhemas.cs
+index 061b462..5191882 100644
+--- a/src/POE2Radar.Overlay/Overlay/OverlayRenderer.Sekhemas.cs
++++ b/src/POE2Radar.Overlay/Overlay/OverlayRenderer.Sekhemas.cs
+@@ -160,25 +160,25 @@ public sealed partial class OverlayRenderer
+             SekhemasAdvisor.Profile.NoHit => "No-hit",
+             _ => plan.Profile.ToString()
+         };
+-        TrialText(rt, "Recommended next", _trialCaption!, x + inset, headingY, contentWidth * 0.31f, 15f * scale, TrialAccent);
+-        TrialText(rt, next.Type.Length > 0 ? next.Type : "Unrevealed room", _trialHeading!, x + inset, valueY, contentWidth * 0.31f - 6 * scale, 26f * scale, ColText);
+-        TrialText(rt, "Reward", _trialCaption!, rewardX, headingY, contentWidth * 0.33f, 15f * scale, TrialMuted);
+-        TrialText(rt, next.Reward.Length > 0 ? next.Reward : "Unrevealed", _trialBody!, rewardX, valueY + 2 * scale, contentWidth * 0.33f - 6 * scale, 23f * scale, TrialGold);
+-        TrialText(rt, "Affliction", _trialCaption!, afflictionX, headingY, contentWidth * 0.36f, 15f * scale, TrialMuted);
+-        TrialText(rt, next.Affliction.Length > 0 ? next.Affliction : next.Type.Length > 0 ? "None shown" : "Unrevealed",
++        TrialText(rt, UiText.T("Recommended next"), _trialCaption!, x + inset, headingY, contentWidth * 0.31f, 15f * scale, TrialAccent);
++        TrialText(rt, next.Type.Length > 0 ? next.Type : UiText.T("Unrevealed room"), _trialHeading!, x + inset, valueY, contentWidth * 0.31f - 6 * scale, 26f * scale, ColText);
++        TrialText(rt, UiText.T("Reward"), _trialCaption!, rewardX, headingY, contentWidth * 0.33f, 15f * scale, TrialMuted);
++        TrialText(rt, next.Reward.Length > 0 ? next.Reward : UiText.T("Unrevealed"), _trialBody!, rewardX, valueY + 2 * scale, contentWidth * 0.33f - 6 * scale, 23f * scale, TrialGold);
++        TrialText(rt, UiText.T("Affliction"), _trialCaption!, afflictionX, headingY, contentWidth * 0.36f, 15f * scale, TrialMuted);
++        TrialText(rt, next.Affliction.Length > 0 ? next.Affliction : next.Type.Length > 0 ? UiText.T("None shown") : UiText.T("Unrevealed"),
+             _trialBody!, afflictionX, valueY + 2 * scale, contentWidth * 0.36f, 23f * scale, next.Affliction.Length > 0 ? TrialGold : ColText);
+ 
+         var footerY = y + 51f * scale;
+-        TrialText(rt, profile, _trialCaption!, x + inset, footerY, contentWidth * 0.31f, 16f * scale, TrialMuted);
++        TrialText(rt, UiText.T(profile), _trialCaption!, x + inset, footerY, contentWidth * 0.31f, 16f * scale, TrialMuted);
+         _bStyle.Color = TrialAccent;
+         var legend = new NumVec2(rewardX, footerY + 8f * scale);
+         rt.DrawLine(legend, legend + new NumVec2(22f * scale, 0), _bStyle, 2f * scale);
+-        TrialText(rt, "Revealed route", _trialCaption!, rewardX + 29f * scale, footerY, contentWidth * 0.33f - 29f * scale, 16f * scale, TrialMuted);
++        TrialText(rt, UiText.T("Revealed route"), _trialCaption!, rewardX + 29f * scale, footerY, contentWidth * 0.33f - 29f * scale, 16f * scale, TrialMuted);
+         _bStyle.Color = TrialForecast;
+         var future = new NumVec2(afflictionX, footerY + 8f * scale);
+         rt.DrawLine(future, future + new NumVec2(7f * scale, 0), _bStyle, 1.8f * scale);
+         rt.DrawLine(future + new NumVec2(12f * scale, 0), future + new NumVec2(19f * scale, 0), _bStyle, 1.8f * scale);
+-        TrialText(rt, "Unrevealed route", _trialCaption!, afflictionX + 27f * scale, footerY, contentWidth * 0.36f - 27f * scale, 16f * scale, TrialMuted);
++        TrialText(rt, UiText.T("Unrevealed route"), _trialCaption!, afflictionX + 27f * scale, footerY, contentWidth * 0.36f - 27f * scale, 16f * scale, TrialMuted);
+     }
+ 
+     private void TrialText(ID2D1RenderTarget rt, string text, IDWriteTextFormat format,
+diff --git a/src/POE2Radar.Overlay/Overlay/OverlayRenderer.cs b/src/POE2Radar.Overlay/Overlay/OverlayRenderer.cs
+index a0dd776..cd3dc83 100644
+--- a/src/POE2Radar.Overlay/Overlay/OverlayRenderer.cs
++++ b/src/POE2Radar.Overlay/Overlay/OverlayRenderer.cs
+@@ -295,6 +295,7 @@ public sealed partial class OverlayRenderer : IDisposable
+         float ccx = W * 0.5f, ccy = H * 0.5f;
+         foreach (var n in marks)
+         {
++            var label = n.Label != null ? UiText.T(n.Label) : null;
+             var w = h6 * n.X + h7 * n.Y + 1f;
+             if (MathF.Abs(w) < 1e-6f) continue;
+             var sx = (h0 * n.X + h1 * n.Y + h2) / w;
+@@ -305,7 +306,7 @@ public sealed partial class OverlayRenderer : IDisposable
+             // OFF-SCREEN: if this map has the arrow rule, draw an edge arrow pointing toward it; else skip.
+             if (!onScreen)
+             {
+-                if (n.Arrow) DrawAtlasArrow(rt, sx, sy, ccx, ccy, W, H, col, n.Label);
++                if (n.Arrow) DrawAtlasArrow(rt, sx, sy, ccx, ccy, W, H, col, label);
+                 continue;
+             }
+ 
+@@ -349,7 +350,7 @@ public sealed partial class OverlayRenderer : IDisposable
+                 DrawAtlasContentIcons(rt, n.ContentIcons, sx, sy - ringR, ctx.AtlasContentIconSize);
+             }
+ 
+-            var label = n.Label ?? (ctx.AtlasDrawAll && n.IconType > 0 ? n.IconType.ToString() : null);
++            if (label == null && ctx.AtlasDrawAll && n.IconType > 0) label = n.IconType.ToString();
+             if (label != null)
+             {
+                 // Backing chip behind the label (improvement 2) so map names stay readable over the busy
+@@ -827,7 +828,7 @@ public sealed partial class OverlayRenderer : IDisposable
+             // Collapsed: just the clickable header bar, keeping the count visible for quick reference.
+             float ch = pad * 2f + titleH;
+             rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + ch), _bPanel!);
+-            rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
++            rt.DrawText($"{caret}{UiText.T("Monoliths")} ({monos.Count})", _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
+             _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + ch), "mono-collapse"));
+             return;
+         }
+@@ -843,7 +844,7 @@ public sealed partial class OverlayRenderer : IDisposable
+         rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
+ 
+         float cy = y + pad;
+-        rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
++        rt.DrawText($"{caret}{UiText.T("Monoliths")} ({monos.Count})", _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
+         _legendRowRects.Add((new Vortice.RawRectF(x, cy, x + w, cy + titleH), "mono-collapse"));
+         cy += titleH;
+         foreach (var m in list)
+@@ -895,7 +896,7 @@ public sealed partial class OverlayRenderer : IDisposable
+             _bStyle!.Color = ColExchangeGold;
+             rt.FillRectangle(new Vortice.RawRectF(tx, anchorY + tabH - 2f, tx + tabW, anchorY + tabH), _bStyle);  // gold underline
+             _bStyle.Color = ColExchangeFill;
+-            rt.DrawText("+ Sell Guide", _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
++            rt.DrawText(UiText.T("+ Sell Guide"), _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
+             _legendRowRects.Add((tab, "exchange-collapse"));
+             return;
+         }
+@@ -921,7 +922,7 @@ public sealed partial class OverlayRenderer : IDisposable
+         _legendRowRects.Add((new Vortice.RawRectF(bx - 3f, y + 2f, x + w, y + 19f), "exchange-collapse"));
+ 
+         // Title + Kalguur-gold accent rule (the signature PoE touch); leave room for the X.
+-        rt.DrawText("Currency Exchange", _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
++        rt.DrawText(UiText.T("Currency Exchange"), _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
+         cy += titleH;
+         _bStyle.Color = ColExchangeGold;
+         rt.FillRectangle(new Vortice.RawRectF(lx, cy + 1f, rx, cy + 2.5f), _bStyle);
+@@ -945,8 +946,8 @@ public sealed partial class OverlayRenderer : IDisposable
+         // Depth ladder header + bars (the signature). ratio | bar∝volume | cumulative.
+         cy += sepH;
+         _bStyle.Color = ColExchangeDim;
+-        rt.DrawText("want:have", _tf!, new Rect(lx, cy, lx + 76f, cy + headH), _bStyle, DrawTextOptions.Clip);
+-        rt.DrawText("stock (total)", _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
++        rt.DrawText(UiText.T("want:have"), _tf!, new Rect(lx, cy, lx + 76f, cy + headH), _bStyle, DrawTextOptions.Clip);
++        rt.DrawText(UiText.T("stock (total)"), _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
+         cy += headH;
+ 
+         const float ratioW = 76f, cumW = 74f, barGap = 6f;
+@@ -1571,9 +1572,9 @@ public sealed partial class OverlayRenderer : IDisposable
+                 }
+                 y += NavRowH;
+             }
+-            DrawFilters([(auto.Enabled ? "Auto on" : "Auto off", "enabled", auto.Enabled), ("Exit", "transitions", auto.Transitions),
+-                ("Boss", "bosses", auto.Bosses), ("WP", "waypoints", auto.Waypoints)]);
+-            DrawFilters([("Check", "checkpoints", auto.Checkpoints), ("Rewards", "rewards", auto.Rewards), ("Mechanics", "mechanics", auto.Mechanics)]);
++            DrawFilters([(UiText.T(auto.Enabled ? "Auto on" : "Auto off"), "enabled", auto.Enabled), (UiText.T("Exit"), "transitions", auto.Transitions),
++                (UiText.T("Boss"), "bosses", auto.Bosses), (UiText.T("WP"), "waypoints", auto.Waypoints)]);
++            DrawFilters([(UiText.T("Check"), "checkpoints", auto.Checkpoints), (UiText.T("Rewards"), "rewards", auto.Rewards), (UiText.T("Mechanics"), "mechanics", auto.Mechanics)]);
+         }
+         // Keep selected targets accessible even when a large campaign area produces more rows than fit.
+         var visible = clipped ? ctx.Legend.OrderByDescending(r => r.IsSelected).Take(Math.Max(0, rowCount - 1)) : ctx.Legend.AsEnumerable();
+@@ -1605,7 +1606,7 @@ public sealed partial class OverlayRenderer : IDisposable
+             y += NavRowH;
+         }
+         if (clipped && rowCount > 0)
+-            rt.DrawText("More targets in dashboard", _tf!, new Rect(left + NavPad, y, left + panelW - 4, y + NavRowH), _bOther!, DrawTextOptions.Clip);
++            rt.DrawText(UiText.T("More targets in dashboard"), _tf!, new Rect(left + NavPad, y, left + panelW - 4, y + NavRowH), _bOther!, DrawTextOptions.Clip);
+     }
+ 
+     private static Color4 WithAlpha(Color4 c, float a) => new(c.R, c.G, c.B, a);
 diff --git a/src/POE2Radar.Overlay/Overlay/OverlayWindow.cs b/src/POE2Radar.Overlay/Overlay/OverlayWindow.cs
-index 6dcce13..484e609 100644
+index 6dcce13..c2c5748 100644
 --- a/src/POE2Radar.Overlay/Overlay/OverlayWindow.cs
 +++ b/src/POE2Radar.Overlay/Overlay/OverlayWindow.cs
 @@ -94,6 +94,20 @@ public sealed class OverlayWindow : IDisposable
@@ -639,15 +821,26 @@ index 6dcce13..484e609 100644
          var nid = new OverlayNative.NOTIFYICONDATAW
          {
              cbSize           = (uint)Marshal.SizeOf<OverlayNative.NOTIFYICONDATAW>(),
-@@ -101,7 +115,7 @@ public sealed class OverlayWindow : IDisposable
+@@ -101,8 +115,8 @@ public sealed class OverlayWindow : IDisposable
              uID              = 1,
              uFlags           = OverlayNative.NIF_MESSAGE | OverlayNative.NIF_ICON | OverlayNative.NIF_TIP,
              uCallbackMessage = WmTrayCallback,
 -            hIcon            = OverlayNative.LoadIconW(0, OverlayNative.IDI_APPLICATION),
+-            szTip            = "POE2Radar — right-click to Exit",
 +            hIcon            = trayIcon,
-             szTip            = "POE2Radar — right-click to Exit",
++            szTip            = UiText.T("POE2Radar — right-click to Exit"),
              szInfo           = "",
              szInfoTitle      = "",
+         };
+@@ -125,7 +139,7 @@ public sealed class OverlayWindow : IDisposable
+     {
+         var menu = OverlayNative.CreatePopupMenu();
+         if (menu == 0) return;
+-        OverlayNative.AppendMenuW(menu, OverlayNative.MF_STRING, MenuExitId, "Exit POE2Radar");
++        OverlayNative.AppendMenuW(menu, OverlayNative.MF_STRING, MenuExitId, UiText.T("Exit POE2Radar"));
+         OverlayNative.GetCursorPos(out var pt);
+         OverlayNative.SetForegroundWindow(_hwnd); // standard tray-menu idiom so it dismisses correctly
+         var cmd = OverlayNative.TrackPopupMenu(menu,
 diff --git a/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj b/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj
 index 0f4c554..20ca689 100644
 --- a/src/POE2Radar.Overlay/POE2Radar.Overlay.csproj
@@ -661,10 +854,18 @@ index 0f4c554..20ca689 100644
  
    <ItemGroup>
 diff --git a/src/POE2Radar.Overlay/RadarApp.cs b/src/POE2Radar.Overlay/RadarApp.cs
-index 3c04955..045d588 100644
+index 3c04955..3495e00 100644
 --- a/src/POE2Radar.Overlay/RadarApp.cs
 +++ b/src/POE2Radar.Overlay/RadarApp.cs
-@@ -3026,6 +3026,18 @@ public sealed class RadarApp : IDisposable
+@@ -317,6 +317,7 @@ public sealed class RadarApp : IDisposable
+         _process = process;
+         _reader = reader;
+         _settings = RadarSettings.Load();
++        UiText.Russian = _settings.RussianLanguage;
+         _inputEnabled = inputEnabled;
+         _autoFlask = inputEnabled && _settings.AutoFlaskEnabled;
+         Console.WriteLine($"Settings: {RadarSettings.FilePath}");
+@@ -3026,6 +3027,18 @@ public sealed class RadarApp : IDisposable
          var nodes = _inGameStateForApi != 0 ? _atlas.ReadNodes(_inGameStateForApi) : new List<Poe2Atlas.AtlasNodeLive>();
          var d = _atlas.Read(_lastAreaInstance, nodes);
          var vis = nodes.Where(n => n.Visible).ToList();
@@ -683,7 +884,7 @@ index 3c04955..045d588 100644
          return new
          {
              located = d.Located,
-@@ -3100,8 +3112,34 @@ public sealed class RadarApp : IDisposable
+@@ -3100,8 +3113,34 @@ public sealed class RadarApp : IDisposable
                      unlocked = n.Unlocked, visited = n.Visited, visible = n.Visible,
                      accessible = n.Accessible, completed = n.Completed, kind = n.Kind,
                      x = (int)n.X, y = (int)n.Y, map = n.MapName, code = n.MapCode,
@@ -719,7 +920,7 @@ index 3c04955..045d588 100644
          };
      }
  
-@@ -3308,6 +3346,7 @@ public sealed class RadarApp : IDisposable
+@@ -3308,6 +3347,7 @@ public sealed class RadarApp : IDisposable
              if (set.Count == 0) return null;
              if (!string.IsNullOrEmpty(nd.MapCode) && set.Contains(nd.MapCode)) return nd.MapCode;
              if (!string.IsNullOrEmpty(nd.MapName) && set.Contains(nd.MapName)) return nd.MapName;
@@ -727,7 +928,7 @@ index 3c04955..045d588 100644
              if (nd.Tags is { Count: > 0 }) foreach (var t in nd.Tags) if (set.Contains(t)) return t;
              if (!string.IsNullOrEmpty(nd.Kind) && nd.Kind != "Normal" && set.Contains(nd.Kind)) return nd.Kind;
              // maps.json classification (#7): type (e.g. "unique") + cross-cutting tags (lineage/arbiter),
-@@ -3369,11 +3408,13 @@ public sealed class RadarApp : IDisposable
+@@ -3369,11 +3409,13 @@ public sealed class RadarApp : IDisposable
              var label = matched ?? (isTracked || isNav || isArrow
                  ? (n.Tags is { Count: > 0 } ? n.Tags[0] : (string.IsNullOrEmpty(n.MapName) ? null : n.MapName))
                  : null);   // icon-only fogged marks carry no label (icons alone)
@@ -742,11 +943,107 @@ index 3c04955..045d588 100644
          }
  
          // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────
+diff --git a/src/POE2Radar.Overlay/UiText.cs b/src/POE2Radar.Overlay/UiText.cs
+new file mode 100644
+index 0000000..89f3d8d
+--- /dev/null
++++ b/src/POE2Radar.Overlay/UiText.cs
+@@ -0,0 +1,53 @@
++namespace POE2Radar.Overlay;
++
++/// <summary>In-overlay / tray UI translation. The Russian dictionary is opt-in via
++/// <see cref="Config.RadarSettings.RussianLanguage"/> ("Special for silly Fotoshka"). Game data
++/// (map names, item names, content tags) is left untouched.</summary>
++internal static class UiText
++{
++    public static volatile bool Russian;
++
++    private static readonly Dictionary<string, string> Ru = new(StringComparer.Ordinal)
++    {
++        ["Atlas Hideout"] = "Убежище атласа",
++        ["Player Hideout"] = "Убежище игрока",
++        ["Castle"] = "Замок",
++        ["Usable Outpost"] = "Доступный форпост",
++        ["Citadel"] = "Цитадель",
++        ["Boss"] = "Босс",
++        ["Tower"] = "Башня",
++        ["Unique"] = "Уникальное",
++        ["Merchant"] = "Торговец",
++        ["Monoliths"] = "Монолиты",
++        ["no priced rewards"] = "нет оценённых наград",
++        ["+ Sell Guide"] = "+ Гайд продажи",
++        ["Currency Exchange"] = "Обмен валюты",
++        ["want:have"] = "хочу:есть",
++        ["stock (total)"] = "запас (всего)",
++        ["More targets in dashboard"] = "Больше целей в дашборде",
++        ["Auto on"] = "Авто вкл",
++        ["Auto off"] = "Авто выкл",
++        ["Exit"] = "Выход",
++        ["WP"] = "ТП",
++        ["Check"] = "Чек",
++        ["Mechanics"] = "Механики",
++        ["Battlefield placement suggestions"] = "Рекомендации по расстановке",
++        ["F front · B back · lane 1 top-left"] = "F фронт · B тыл · линия 1 сверху-слева",
++        ["Recommended next"] = "Рекомендуется далее",
++        ["Unrevealed room"] = "Скрытая комната",
++        ["Reward"] = "Награда",
++        ["Affliction"] = "Проклятие",
++        ["None shown"] = "Не показано",
++        ["Unrevealed"] = "Скрыто",
++        ["Revealed route"] = "Открытый маршрут",
++        ["Unrevealed route"] = "Скрытый маршрут",
++        ["Balanced"] = "Баланс",
++        ["Preserve honour"] = "Беречь честь",
++        ["Rewards"] = "Награды",
++        ["No-hit"] = "Без урона",
++        ["POE2Radar — right-click to Exit"] = "POE2Radar — ПКМ для выхода",
++        ["Exit POE2Radar"] = "Выход POE2Radar",
++    };
++
++    public static string T(string text) => Russian && Ru.TryGetValue(text, out var ru) ? ru : text;
++}
+diff --git a/src/POE2Radar.Overlay/Web/ApiServer.cs b/src/POE2Radar.Overlay/Web/ApiServer.cs
+index 2e9fd58..148ac85 100644
+--- a/src/POE2Radar.Overlay/Web/ApiServer.cs
++++ b/src/POE2Radar.Overlay/Web/ApiServer.cs
+@@ -576,6 +576,7 @@ public sealed class ApiServer : IDisposable
+         lifeKey = _settings.LifeKey,
+         manaKey = _settings.ManaKey,
+         apiPort = _settings.ApiPort, // display only — changing it needs a restart
++        russianLanguage = _settings.RussianLanguage, // Russian UI translation (dashboard + overlay labels)
+         styles = _settings.Styles,   // per-item icon shapes/colors/sizes + mechanic overrides
+         hpBars = _settings.HpBars,   // monster HP-bar geometry (width/height/offset)
+         terrain = _settings.Terrain, // walkable-terrain bitmap colors/transparency
+@@ -612,6 +613,7 @@ public sealed class ApiServer : IDisposable
+                 case "hideJunk" when TryBool(p.Value, out var b): _settings.HideJunk = b; applied.Add(p.Name); break;
+                 case "showPath" when TryBool(p.Value, out var b): _settings.ShowPath = b; applied.Add(p.Name); break;
+                 case "alwaysShowOverlay" when TryBool(p.Value, out var b): _settings.AlwaysShowOverlay = b; applied.Add(p.Name); break;
++                case "russianLanguage" when TryBool(p.Value, out var b): _settings.RussianLanguage = b; UiText.Russian = b; applied.Add(p.Name); break;
+                 case "useCuratedLandmarks" when TryBool(p.Value, out var b): _settings.UseCuratedLandmarks = b; applied.Add(p.Name); break;
+                 case "landmarkClusterGap" when TryInt(p.Value, out var n): _settings.LandmarkClusterGap = Math.Clamp(n, 0, 64); applied.Add(p.Name); break;
+                 case "scaleMul" when TryFloat(p.Value, out var f): _settings.ScaleMul = f; applied.Add(p.Name); break;
 diff --git a/src/POE2Radar.Overlay/Web/DashboardHtml.cs b/src/POE2Radar.Overlay/Web/DashboardHtml.cs
-index baaae1d..ef29b2b 100644
+index baaae1d..896a0aa 100644
 --- a/src/POE2Radar.Overlay/Web/DashboardHtml.cs
 +++ b/src/POE2Radar.Overlay/Web/DashboardHtml.cs
-@@ -491,6 +491,8 @@ internal static class DashboardHtml
+@@ -10,7 +10,7 @@ namespace POE2Radar.Overlay.Web;
+ /// </summary>
+ internal static class DashboardHtml
+ {
+-    public const string Page = """
++    private const string PageHtml = """
+ <!DOCTYPE html>
+ <html lang="en">
+ <head>
+@@ -358,6 +358,7 @@ internal static class DashboardHtml
+   <header>
+     <div class="mark">
+       <h1>POE2RADAR</h1>
++      <div class="sub" id="markSub" hidden>Special for silly Fotoshka</div>
+     </div>
+     <div class="hgap"></div>
+     <div class="area-chip" id="areaChip">— <b>·</b></div>
+@@ -491,6 +492,8 @@ internal static class DashboardHtml
                <button class="chip" data-preset="bosses">Bosses</button>
                <button class="chip" data-preset="towers">Towers</button>
                <button class="chip" data-preset="uniques">Uniques</button>
@@ -755,7 +1052,7 @@ index baaae1d..ef29b2b 100644
              </div>
  
              <!-- display options (#3 declutter / #5 content icons) — persisted via /api/settings -->
-@@ -511,6 +513,7 @@ internal static class DashboardHtml
+@@ -511,6 +514,7 @@ internal static class DashboardHtml
                <button class="chip" data-group="Kind">Kind</button>
                <button class="chip" data-group="Type">Type</button>
                <button class="chip" data-group="Content">Content</button>
@@ -763,7 +1060,7 @@ index baaae1d..ef29b2b 100644
                <button class="chip" data-group="Map">Map</button>
                <span style="flex:1"></span>
                <button class="chip" id="atlasHlSelOnly">Active only</button>
-@@ -523,6 +526,20 @@ internal static class DashboardHtml
+@@ -523,6 +527,20 @@ internal static class DashboardHtml
              </div>
            </div>
  
@@ -784,13 +1081,219 @@ index baaae1d..ef29b2b 100644
            <!-- #7 colour groups: a named set of map names that all draw in one ring/label colour. -->
            <div class="card" style="grid-column:1/-1">
              <h3 style="display:flex;align-items:center;gap:10px">Map colour groups
-@@ -1673,10 +1690,12 @@ function renderAtlas(){
+@@ -632,6 +650,11 @@ internal static class DashboardHtml
+ 
+       <section class="view" data-view="settings" hidden>
+         <div class="panel-grid">
++          <div class="card" style="grid-column:1/-1">
++            <h3>Language <span class="tag">&middot; Special for silly Fotoshka</span></h3>
++            <div class="row"><div class="rl">Russian translation<small>Translate the whole interface to Russian. Special for silly Fotoshka.</small></div>
++              <label class="sw"><input type="checkbox" data-set="russianLanguage"><span class="track"></span><span class="knob"></span></label></div>
++          </div>
+           <div class="card">
+             <h3>Radar Display</h3>
+             <div class="row"><div class="rl">Show terrain<small>walkable-terrain bitmap</small></div>
+@@ -892,6 +915,7 @@ internal static class DashboardHtml
+   </div>
+ </div>
+ 
++<!--RU_SCRIPT-->
+ <script>
+ const $ = s => document.querySelector(s);
+ const $$ = s => [...document.querySelectorAll(s)];
+@@ -914,7 +938,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
+ 
+ /* ── polling (left rail vitals/zone/census) ── */
+ async function getJSON(u){ const r=await fetch(u,{cache:'no-store'}); if(!r.ok) throw 0; return r.json(); }
+-function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = live?'live':'offline'; }
++function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = live?T('live'):T('offline'); }
+ 
+ async function tick(){
+   try{
+@@ -1017,7 +1041,7 @@ function renderItemHighlights(){
+   list.innerHTML=(ih.rules||[]).map((r,i)=>`<div class="mechrow" data-i="${i}">
+     <div class="top"><label class="sw"><input type="checkbox" data-ihr="enabled"${r.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
+       <input class="mname" data-ihr="name" value="${esc(r.name)}" aria-label="Rule name"><input type="color" data-ihr="color" value="${esc(r.color)}"><button type="button" class="chip ih-delete">×</button></div>
+-    <div class="row"><div class="rl">Panel / badge</div><select data-ihr="scope">${['Both','Npc','Stash'].map(s=>`<option${r.scope===s?' selected':''}>${s}</option>`).join('')}</select><input class="mname" data-ihr="badge" value="${esc(r.badge)}" aria-label="Badge"></div>
++    <div class="row"><div class="rl">${esc(T('Panel / badge'))}</div><select data-ihr="scope">${['Both','Npc','Stash'].map(s=>`<option value="${s}"${r.scope===s?' selected':''}>${esc(T(s))}</option>`).join('')}</select><input class="mname" data-ihr="badge" value="${esc(r.badge)}" aria-label="Badge"></div>
+     <input class="matchin" data-ihr="itemTypes" value="${esc((r.itemTypes||[]).join(', '))}" placeholder="Item types, comma-separated (any if blank)">
+     <input class="matchin" data-ihr="rarities" value="${esc((r.rarities||[]).join(', '))}" placeholder="Rarities (Normal, Magic, Rare, Unique)">
+     <input class="matchin" data-ihr="modClauses" value="${esc((r.modClauses||[]).join(', '))}" placeholder="Mods: Life>=25+Resistance>=10, Spirit>=10">
+@@ -1037,7 +1061,7 @@ function renderItemHighlights(){
+   });
+   $('#ihAdd').onclick=()=>{
+     ih.rules=ih.rules||[]; if(ih.rules.length>=32) return;
+-    ih.rules.push({id:'rule-'+Date.now(),name:'New rule',badge:'Item',scope:'Both',enabled:true,color:'#ffd926',itemTypes:[],rarities:[],modClauses:[],minSockets:0});
++    ih.rules.push({id:'rule-'+Date.now(),name:T('New rule'),badge:T('Item'),scope:'Both',enabled:true,color:'#ffd926',itemTypes:[],rarities:[],modClauses:[],minSockets:0});
+     renderItemHighlights();saveItemHighlights();
+   };
+ }
+@@ -1082,11 +1106,11 @@ async function pollPrices(){
+   try{
+     const p = await getJSON('/api/prices');
+     const st = $('#priceStatus'); const lg = $('#giLeague');
+-    if(lg && p.league) lg.placeholder = p.league + ' (auto)';
++    if(lg && p.league) lg.placeholder = p.league + (RU_ON?' (авто)':' (auto)');
+     if(st){
+       st.textContent = p.loaded
+-        ? `${p.league||'?'} — ${p.count||0} items loaded`
+-        : (p.status||'loading…');
++        ? `${p.league||'?'} — ${p.count||0} ${T('items loaded')}`
++        : T(p.status||'loading…');
+       st.style.color = p.loaded ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
+     }
+   }catch(e){}
+@@ -1137,6 +1161,7 @@ async function saveSetting(key,val){
+ function wireSettings(){
+   $$('[data-set]').forEach(el=>{
+     const k=el.dataset.set;
++    if(k==='russianLanguage'){ el.onchange=async()=>{ await saveSetting(k,el.checked); location.reload(); }; return; }
+     if(el.type==='checkbox') el.onchange=()=>saveSetting(k,el.checked);
+     else if(el.classList.contains('keyin')) el.onchange=()=>{ const vk=charToVk(el.value); if(vk) saveSetting(k,vk); el.value=vkToChar(vk); };
+     else if(el.tagName==='SELECT') el.onchange=()=>saveSetting(k,el.value); // string value (e.g. flask mode)
+@@ -1299,7 +1324,7 @@ function renderMechanics(){
+     row.querySelectorAll('.m-cat').forEach(cb=>{ cb.onchange=()=>{
+       m.categories=[...row.querySelectorAll('.m-cat:checked')].map(c=>c.dataset.cat);
+       cb.closest('.catchip').classList.toggle('on',cb.checked);
+-      const h=row.querySelector('.mcats-hint'); if(h) h.textContent=m.categories.length?'':'all types';
++      const h=row.querySelector('.mcats-hint'); if(h) h.textContent=m.categories.length?'':T('all types');
+       saveStyles(); }; });
+     pk.onclick=()=>openIconPicker(pk,m.shape,n=>{ m.shape=n; refreshPicker(pk,n,m.color); saveStyles(); });
+     row.querySelector('.m-color').onchange=e=>{ m.color=e.target.value; refreshPicker(pk,m.shape,m.color); saveStyles(); };
+@@ -1330,7 +1355,7 @@ async function loadModVocab(){
+     entries=r.entries||((r.mods||[]).map(id=>({id,label:id})));
+   }catch(_){}
+   let dl=document.getElementById('modVocab');
+-  if(!dl){ dl=document.createElement('datalist'); dl.id='modVocab'; document.body.appendChild(dl); }
++  if(!dl){ dl=document.createElement('datalist'); dl.id='modVocab'; dl.setAttribute('data-no-ru',''); document.body.appendChild(dl); }
+   dl.replaceChildren(...entries.map(m=>new Option(m.label,m.id)));
+   modLabelMap=new Map(entries.map(m=>[m.id.toLowerCase(),m.label]));
+ }
+@@ -1345,7 +1370,7 @@ function parseModGroups(mods){
+ }
+ function modRuleSummary(mods){
+   const groups=parseModGroups(mods);
+-  return groups?groups.map(g=>g.map(modLabel).join(' AND ')).join(' OR '):(mods||[]).join(', ');
++  return groups?groups.map(g=>g.map(modLabel).join(' '+T('AND')+' ')).join(' '+T('OR')+' '):(mods||[]).join(', ');
+ }
+ function modBuilderHtml(r){
+   const groups=parseModGroups(r.mods);
+@@ -1393,21 +1418,21 @@ async function saveDrules(){
+   try{await drSave;flashF();}catch(e){}
+ }
+ async function loadDrules(){ try{ const r=await getJSON('/api/display-rules'); drules=r.rules||[]; }catch(e){ drules=[]; } renderDrules(); }
+-function drSel(f,l,o,cur){ return `<label class="drsel">${l}<select class="dr-cond" data-f="${f}"><option value=""${!cur?' selected':''}>any</option>`
+-  +o.map(x=>`<option${cur===x?' selected':''}>${x}</option>`).join('')+`</select></label>`; }
++function drSel(f,l,o,cur){ return `<label class="drsel">${esc(T(l))}<select class="dr-cond" data-f="${f}"><option value=""${!cur?' selected':''}>${esc(T('any'))}</option>`
++  +o.map(x=>`<option value="${esc(x)}"${cur===x?' selected':''}>${esc(T(x))}</option>`).join('')+`</select></label>`; }
+ /* Concise matcher→action summary shown on the collapsed row so the list stays scannable. */
+ function drSummary(r){
+   const p=[];
+-  p.push((r.categories&&r.categories.length)?r.categories.join('/'):'any type');
++  p.push((r.categories&&r.categories.length)?r.categories.map(T).join('/'):T('any type'));
+   if(r.match&&r.match.length) p.push('“'+r.match.join(', ')+'”');
+-  if(r.mods&&r.mods.length) p.push('mods: '+modRuleSummary(r.mods));
+-  ['rarity','reaction','life','chest','poi','encounter'].forEach(f=>{ if(r[f]) p.push(r[f]); });
++  if(r.mods&&r.mods.length) p.push(T('mods:')+' '+modRuleSummary(r.mods));
++  ['rarity','reaction','life','chest','poi','encounter'].forEach(f=>{ if(r[f]) p.push(T(r[f])); });
+   return esc(p.join(' · '));
+ }
+ function drRow(r,i){
+   const open=!!r._open, cats=r.categories||[];
+-  const badges=(r.hide?'<span class="drbadge hide">hide</span>':'')
+-    +(r.navigable?'<span class="drbadge">path</span>':'');
++  const badges=(r.hide?'<span class="drbadge hide">'+T('hide')+'</span>':'')
++    +(r.navigable?'<span class="drbadge">'+T('path')+'</span>':'');
+   const body=open?`<div class="drbody">
+       <div class="top"><input class="mname dr-name" value="${esc(r.name)}" placeholder="rule name"></div>
+       <input class="matchin dr-match" placeholder="match: metadata terms, comma-separated (blank = any)" value="${esc((r.match||[]).join(', '))}">
+@@ -1431,7 +1456,7 @@ function drRow(r,i){
+       <label class="sw" title="enabled"><input type="checkbox" class="dr-en"${r.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
+       <span class="drcaret">${open?'▾':'▸'}</span>
+       <span class="drswatch" style="color:${r.color||'#fff'}">${r.hide?'':iconSvg(r.shape,r.color)}</span>
+-      <span class="drnm">${esc(r.name||'(unnamed)')}</span>
++      <span class="drnm">${esc(r.name||T('(unnamed)'))}</span>
+       <span class="drsum">${drSummary(r)}</span>
+       <span class="drbadges">${badges}</span>
+       <span class="drord"><button class="ordbtn dr-up" title="higher precedence">▲</button><button class="ordbtn dr-dn" title="lower precedence">▼</button></span>
+@@ -1442,7 +1467,7 @@ function drRow(r,i){
+ }
+ function renderDrules(){
+   const host=$('#drList'); if(!host) return;
+-  host.innerHTML = drules.length ? drules.map(drRow).join('') : '<div class="row"><div class="rl hint-row">No display rules yet. Add one below.</div></div>';
++  host.innerHTML = drules.length ? drules.map(drRow).join('') : '<div class="row"><div class="rl hint-row">'+T('No display rules yet. Add one below.')+'</div></div>';
+   $$('#drList .drrow').forEach(row=>{
+     const i=+row.dataset.i, r=drules[i]; if(!r) return;
+     const save=saveDrules;
+@@ -1469,7 +1494,7 @@ function renderDrules(){
+     row.querySelector('.dr-nav').onchange=e=>{ r.navigable=e.target.checked; save(); };
+   });
+ }
+-$('#drAdd')?.addEventListener('click',()=>{ drules.push({enabled:true,name:'New rule',categories:[],match:[],shape:'Circle',color:'#ffd926',opacity:1,size:4,_open:true}); renderDrules(); saveDrules(); });
++$('#drAdd')?.addEventListener('click',()=>{ drules.push({enabled:true,name:T('New rule'),categories:[],match:[],shape:'Circle',color:'#ffd926',opacity:1,size:4,_open:true}); renderDrules(); saveDrules(); });
+ 
+ /* ── Add-rule picker: browse the area's live ENTITIES + terrain TILE names + monster MODS, filter,
+    click to seed a rule (entity → entity rule by category; tile → Tile rule; mod → Monster rule whose
+@@ -1538,7 +1563,7 @@ function renderPick(){
+     +`<span class="picknm">${esc(it.name)}</span><span class="picksub">${esc(it.sub)}</span>`
+     +(it.kind==='mod'?`<span class="pickcount">×${it.count}</span>`:'')
+     +(it.rarity&&it.rarity!=='NonMonster'?`<span class="pickrar">${esc(it.rarity)}</span>`:'')+`</div>`).join('')
+-    : `<div class="pickempty">No matches${(_pickEnts.length+_pickTiles.length===0)?' — are you in game?':''}.</div>`;
++    : `<div class="pickempty">${T('No matches')}${(_pickEnts.length+_pickTiles.length===0)?T(' — are you in game?'):''}.</div>`;
+   $$('#pickList .pickrow').forEach(row=>row.onclick=()=>pickItem(items[+row.dataset.i]));
+ }
+ function pickItem(it){
+@@ -1582,7 +1607,7 @@ async function postLandmarks(body){
+ }
+ function lmRow(e){
+   const badge=e.suppressed?'hidden':e.source;
+-  const del=e.suppressed?'Restore':(e.source==='user'?'Remove':'Hide');
++  const del=e.suppressed?T('Restore'):(e.source==='user'?T('Remove'):T('Hide'));
+   return `<div class="lmrow${e.suppressed?' sup':''}" data-area="${esc(e.area)}" data-pat="${esc(e.pattern)}">
+     <span class="lmbadge ${badge}">${badge}</span>
+     <span class="lmarea">${esc(e.area)}</span>
+@@ -1627,7 +1652,7 @@ $('#lmExport')?.addEventListener('click',async()=>{
+ $('#lmImport')?.addEventListener('click',()=>{
+   const inp=document.createElement('input'); inp.type='file'; inp.accept='.json,application/json';
+   inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return; const rd=new FileReader();
+-    rd.onload=()=>{ try{ postLandmarks({import:JSON.parse(rd.result)}); }catch(_){ alert('Invalid JSON file'); } };
++    rd.onload=()=>{ try{ postLandmarks({import:JSON.parse(rd.result)}); }catch(_){ alert(T('Invalid JSON file')); } };
+     rd.readAsText(f); };
+   inp.click();
+ });
+@@ -1647,7 +1672,7 @@ async function wireAtlasOpts(){
+ function saveAtlasGroups(){ saveSetting('atlasGroups', atlasGroupsData); }
+ function renderAtlasGroups(){
+   const box=document.querySelector('#atlasGroups'); if(!box) return;
+-  if(atlasGroupsData.length===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No groups. Maps in a group draw in its colour when tracked.</span>'; return; }
++  if(atlasGroupsData.length===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">'+T('No groups. Maps in a group draw in its colour when tracked.')+'</span>'; return; }
+   box.innerHTML = atlasGroupsData.map((g,i)=>
+     '<div style="display:grid;grid-template-columns:130px 44px 1fr 60px;gap:8px;align-items:start;padding:5px 0;border-bottom:1px solid var(--line)">'
+     +'<input data-gi="'+i+'" data-gf="name" value="'+esc(g.name)+'" placeholder="group name" style="width:100%">'
+@@ -1661,22 +1686,24 @@ function renderAtlasGroups(){
+   });
+   box.querySelectorAll('[data-gdel]').forEach(b=>b.onclick=()=>{ atlasGroupsData.splice(+b.dataset.gdel,1); renderAtlasGroups(); saveAtlasGroups(); });
+ }
+-document.querySelector('#atlasGroupAdd')?.addEventListener('click',()=>{ atlasGroupsData.push({name:'New group',color:'#E0B341',maps:[]}); renderAtlasGroups(); saveAtlasGroups(); });
++document.querySelector('#atlasGroupAdd')?.addEventListener('click',()=>{ atlasGroupsData.push({name:T('New group'),color:'#E0B341',maps:[]}); renderAtlasGroups(); saveAtlasGroups(); });
+ async function loadAtlas(){
+-  $('#atlasStatus').textContent='reading…';
++  $('#atlasStatus').textContent=T('reading…');
+   if(!atlasOptsWired){ atlasOptsWired=true; wireAtlasOpts(); }
+-  try{ atlasData=await getJSON('/api/atlas'); }catch(e){ atlasData={located:false,note:'request failed'}; }
++  try{ atlasData=await getJSON('/api/atlas'); }catch(e){ atlasData={located:false,note:T('request failed')}; }
+   renderAtlas();
+ }
+ function renderAtlas(){
+   const d=atlasData; if(!d){ return; }
    const st=$('#atlasStatus'); const nd=d.nodes;
-   if(!(nd&&nd.total)) st.textContent = d.note || 'atlas closed — open it in-game + Refresh';
-   else st.textContent = nd.total+' nodes · '+nd.hasContent+' with content · '
+-  if(!(nd&&nd.total)) st.textContent = d.note || 'atlas closed — open it in-game + Refresh';
+-  else st.textContent = nd.total+' nodes · '+nd.hasContent+' with content · '
 -        +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters';
++  if(!(nd&&nd.total)) st.textContent = T(d.note || 'atlas closed — open it in-game + Refresh');
++  else st.textContent = T(nd.total+' nodes · '+nd.hasContent+' with content · '
 +        +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters'
-+        +' · '+(d.hideouts?.length||0)+' hideouts';
++        +' · '+(d.hideouts?.length||0)+' hideouts');
    // Seed active rules from the overlay (once): tracked + arrow sets. Then render the filter table.
    if(atlasHl===null){ atlasHl=new Set((d.highlightTags||[]).map(t=>t.toLowerCase())); atlasNav=new Set((d.navTags||[]).map(t=>t.toLowerCase())); atlasArrow=new Set((d.arrowTags||[]).map(t=>t.toLowerCase())); }
    renderAtlasHighlight(d);
@@ -798,16 +1301,18 @@ index baaae1d..ef29b2b 100644
  }
  // Biome index → friendly-ish label (best-effort; index is the ground truth).
  const BIOMES=['Grass','Sand','Swamp','Forest','Snow','Stone','Volcanic','Coast','Cave','Vaal','Water','Desert','Special'];
-@@ -1688,7 +1707,7 @@ const biomeName=i=>(i>=0&&i<BIOMES.length)?BIOMES[i]:('biome '+i);
+@@ -1688,8 +1715,8 @@ const biomeName=i=>(i>=0&&i<BIOMES.length)?BIOMES[i]:('biome '+i);
  function catContent(t){ const s=t.toLowerCase(); if(/not shown|\[dnt\]/.test(s))return'Hidden'; if(/boss/.test(s))return'Boss'; if(/influence/.test(s))return'Influence'; return'Mechanic'; }
  function catMap(t){ const s=t.toLowerCase(); if(/citadel/.test(s))return'Citadel'; if(/tower/.test(s))return'Tower'; if(/temple/.test(s))return'Temple'; if(/vaal/.test(s))return'Vaal'; return'Map'; }
  // Per-category colour (badge tint).
 -const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
+-function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:'+c+'26;color:'+c+';border:1px solid '+c+'66">'+esc(cat)+'</span>'; }
 +const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752','Usable Outpost':'#3dd68c','Player Hideout':'#ffd24d','Atlas Hideout':'#3dd68c',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b',Reward:'#ffd24d'};
- function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:'+c+'26;color:'+c+';border:1px solid '+c+'66">'+esc(cat)+'</span>'; }
++function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:'+c+'26;color:'+c+';border:1px solid '+c+'66">'+esc(T(cat))+'</span>'; }
  // Build the unified filter list (content + map) with {title,count,cat,group}.
  function atlasFilterRows(d){
-@@ -1698,6 +1717,8 @@ function atlasFilterRows(d){
+   const rows=[];
+@@ -1698,6 +1725,8 @@ function atlasFilterRows(d){
    // Type rows (#7): maps.json type/tags — unique / lineage / arbiter. One-click route-to-all-of-a-kind.
    (d.allDataTags||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Type',cat:'Type'}));
    (d.allTags||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Content',cat:catContent(t.tag),desc:t.desc}));
@@ -816,7 +1321,42 @@ index baaae1d..ef29b2b 100644
    (d.allMaps||[]).forEach(t=>rows.push({title:t.tag,count:t.count,group:'Map',cat:catMap(t.tag)}));
    return rows;
  }
-@@ -1799,6 +1820,8 @@ const ATLAS_PRESETS={
+@@ -1705,10 +1734,10 @@ let atlasHlSort={key:'count',dir:-1};
+ function renderAtlasHighlight(d){
+   const box=$('#atlasHlTable'); if(!box) return;
+   let rows=atlasFilterRows(d);
+-  if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No filters yet (open the Atlas + Refresh).</span>'; updateHlCount(); return; }
++  if(rows.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">'+T('No filters yet (open the Atlas + Refresh).')+'</span>'; updateHlCount(); return; }
+   if(atlasGroup!=='all') rows=rows.filter(r=>r.group===atlasGroup);
+   const flt=($('#atlasHlFilter')?.value||'').trim().toLowerCase();
+-  if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt));
++  if(flt) rows=rows.filter(r=>r.title.toLowerCase().includes(flt)||T(r.title).toLowerCase().includes(flt)||r.cat.toLowerCase().includes(flt)||T(r.cat).toLowerCase().includes(flt)||r.group.toLowerCase().includes(flt)||T(r.group).toLowerCase().includes(flt));
+   if(atlasHlSelOnly) rows=rows.filter(r=>{const k=r.title.toLowerCase(); return atlasHl.has(k)||atlasNav.has(k)||atlasArrow.has(k);});
+   const k=atlasHlSort.key, dir=atlasHlSort.dir;
+   rows.sort((a,b)=>{
+@@ -1727,9 +1756,9 @@ function renderAtlasHighlight(d){
+     +'<span data-sort="trk" title="Highlight: ring the map in-game (click to sort)" style="cursor:pointer">&#9745;'+sa('trk')+'</span>'
+     +'<span data-sort="nav" title="Nav-to: draw a route to it (click to sort)" style="cursor:pointer">&#8674;'+sa('nav')+'</span>'
+     +'<span data-sort="arw" title="Arrow: edge arrow toward it when off-screen (click to sort)" style="cursor:pointer">&#10148;'+sa('arw')+'</span>'
+-    +'<span data-sort="title" style="cursor:pointer">Title'+sa('title')+'</span>'
+-    +'<span data-sort="count" style="cursor:pointer;text-align:right">Count'+sa('count')+'</span>'
+-    +'<span data-sort="cat" style="cursor:pointer">Category'+sa('cat')+'</span></div>';
++    +'<span data-sort="title" style="cursor:pointer">'+T('Title')+sa('title')+'</span>'
++    +'<span data-sort="count" style="cursor:pointer;text-align:right">'+T('Count')+sa('count')+'</span>'
++    +'<span data-sort="cat" style="cursor:pointer">'+T('Category')+sa('cat')+'</span></div>';
+   html+=rows.map(r=>{
+     const key=r.title.toLowerCase(); const trk=atlasHl.has(key), nav=atlasNav.has(key), arw=atlasArrow.has(key);
+     return '<div class="hlrow" data-tag="'+esc(r.title)+'" title="click row = toggle Highlight" style="'+cell+';cursor:pointer;border-bottom:1px solid var(--line)'+((trk||nav||arw)?';background:rgba(60,160,255,.14)':'')+'">'
+@@ -1763,7 +1792,7 @@ function renderAtlasHighlight(d){
+ function updateHlCount(){
+   const box=$('#atlasActive'); if(!box) return;
+   const keys=new Set([...(atlasHl||[]),...(atlasNav||[]),...(atlasArrow||[])]);
+-  if(keys.size===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">No active rules &mdash; click a row or a Quick set.</span>'; return; }
++  if(keys.size===0){ box.innerHTML='<span class="hint-row" style="opacity:.6">'+T('No active rules — click a row or a Quick set.')+'</span>'; return; }
+   // Recover original-case titles from the data.
+   const titleOf={}; (atlasData?atlasFilterRows(atlasData):[]).forEach(r=>titleOf[r.title.toLowerCase()]=r.title);
+   const chip=k=>{ const t=titleOf[k]||k; const marks=(atlasHl.has(k)?'<span title="Highlight">&#9745;</span>':'')+(atlasNav.has(k)?'<span style="color:#3ddc97" title="Nav">&#8674;</span>':'')+(atlasArrow.has(k)?'<span style="color:#e0b341" title="Arrow">&#10148;</span>':'');
+@@ -1799,6 +1828,8 @@ const ATLAS_PRESETS={
    bosses:  {m:r=>/boss/i.test(r.title),                       trk:1,nav:0,arw:0},
    towers:  {m:r=>r.cat==='Tower'||/tower/i.test(r.title),     trk:1,nav:1,arw:0},
    uniques: {m:r=>r.cat==='Unique'||/unique/i.test(r.title),   trk:1,nav:1,arw:0},
@@ -825,24 +1365,24 @@ index baaae1d..ef29b2b 100644
  };
  $$('#atlasPresets [data-preset]').forEach(b=>b.addEventListener('click',()=>{
    const p=ATLAS_PRESETS[b.dataset.preset]; if(!p||!atlasData) return;
-@@ -1806,6 +1829,45 @@ $$('#atlasPresets [data-preset]').forEach(b=>b.addEventListener('click',()=>{
+@@ -1806,6 +1837,45 @@ $$('#atlasPresets [data-preset]').forEach(b=>b.addEventListener('click',()=>{
    renderAtlasHighlight(atlasData); postAtlasHighlight();
  }));
  
 +// Hideout rewards panel: every live PlayerAtlasHideout node with its reward + maps-to-run.
-+function hideoutStateText(h){ return h.visited ? 'visited' : (h.unlocked ? 'unlocked' : 'fogged'); }
++function hideoutStateText(h){ return h.visited ? T('visited') : (h.unlocked ? T('unlocked') : T('fogged')); }
 +function renderHideouts(d){
 +  const box=$('#hideoutsList'), st=$('#hideoutsStatus'); if(!box) return;
 +  const all=(d.hideouts||[]);
 +  if(st) st.textContent = all.length ? (all.length+' found · '+all.filter(h=>h.type==='player').length+' player · '+all.filter(h=>h.type==='atlas-map').length+' atlas map · '+all.filter(h=>h.reward).length+' with reward') : 'none';
-+  if(all.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No hideouts on the live atlas (open it in-game + Refresh).</span>'; return; }
++  if(all.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">'+T('No hideouts on the live atlas (open it in-game + Refresh).')+'</span>'; return; }
 +  const flt=($('#hideoutFilter')?.value||'').trim().toLowerCase();
 +  const fogOnly=!!$('#hideoutFogOnly')?.checked;
 +  let list=all;
 +  if(flt) list=list.filter(h=>((h.reward||'').toLowerCase().includes(flt))||((h.map||'').toLowerCase().includes(flt))
 +      ||((h.code||'').toLowerCase().includes(flt))||((h.gridX+','+h.gridY).includes(flt)));
 +  if(fogOnly) list=list.filter(h=>!h.unlocked&&!h.visited);
-+  if(list.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">No hideouts match the filter (of '+all.length+').</span>'; return; }
++  if(list.length===0){ box.innerHTML='<span class="hint-row" style="padding:8px;display:block">'+T('No hideouts match the filter (of '+all.length+').')+'</span>'; return; }
 +  const cell='display:grid;grid-template-columns:90px 1fr 90px 110px 70px;gap:8px;align-items:center;padding:5px 9px';
 +  let html='<div style="'+cell+';position:sticky;top:0;background:var(--panel,#1a1a1a);border-bottom:1px solid var(--line);font-weight:600;font-size:11px;text-transform:uppercase;opacity:.75"><span>Grid</span><span>Reward</span><span>Maps to run</span><span>State</span><span>Map</span></div>';
 +  html+=list.map(h=>{
@@ -854,7 +1394,7 @@ index baaae1d..ef29b2b 100644
 +      +'<span class="amono">'+h.gridX+','+h.gridY+'</span>'
 +      +'<span>'+rw+'</span>'
 +      +'<span class="amono">'+esc(hops)+'</span>'
-+      +'<span>'+esc(hideoutStateText(h))+(h.accessible?' · runnable':'')+'</span>'
++      +'<span>'+esc(hideoutStateText(h))+(h.accessible?' · '+T('runnable'):'')+'</span>'
 +      +'<span title="'+esc(h.map||'')+'">'+esc(h.map||'&mdash;')+'</span></div>';
 +  }).join('');
 +  box.innerHTML=html;
@@ -871,14 +1411,15 @@ index baaae1d..ef29b2b 100644
  // Live-nodes grid: each row is a real atlas node. Click a row to SELECT it → the overlay highlights
  // it in-game (projection calibration loop). Selection is the set of element addresses.
  function renderAtlasNodes(d, f){
-@@ -1813,16 +1875,18 @@ function renderAtlasNodes(d, f){
+@@ -1813,23 +1883,25 @@ function renderAtlasNodes(d, f){
    if(f) list=list.filter(n=> (''+n.id).includes(f) || biomeName(n.biome).toLowerCase().includes(f)
        || (n.map||'').toLowerCase().includes(f) || (n.hasContent&&'content'.includes(f))
        || (!n.visited&&'unvisited'.includes(f)) || ('biome '+n.biome).includes(f)
 -      || (n.tags||[]).some(t=>t.toLowerCase().includes(f)));   // match on map name + content names
+-  if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">No live nodes (open the Atlas in-game, then Refresh).</div>'; return; }
 +      || (n.reward||'').toLowerCase().includes(f)
 +      || (n.tags||[]).some(t=>t.toLowerCase().includes(f)));   // match on map name + content names + reward
-   if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">No live nodes (open the Atlas in-game, then Refresh).</div>'; return; }
++  if(list.length===0){ $('#atlasList').innerHTML='<div class="hint-row">'+T('No live nodes (open the Atlas in-game, then Refresh).')+'</div>'; return; }
    // Content nodes first (the interesting ones), then by tag count.
    list=list.slice().sort((a,b)=>((b.tags||[]).length)-((a.tags||[]).length));
    const head='<div class="arow ahead nrow"><span>Map</span><span>Content</span><span>Biome</span><span>Pos</span></div>';
@@ -893,6 +1434,864 @@ index baaae1d..ef29b2b 100644
      return '<div class="arow nrow'+val+sel+(hot?' sel':'')+'" data-el="'+esc(n.el)+'">'
        +'<span title="'+esc(n.map||'')+'">'+esc(n.map||'—')+(n.visited?' <span class="ntag tv">✓</span>':'')+'</span>'
        +'<span>'+content+'</span><span>'+esc(biomeName(n.biome))+'</span>'
+       +'<span class="amono">('+n.x+','+n.y+')</span></div>';
+   }).join('');
+   $('#atlasList').innerHTML=head+body
+-    +'<div class="hint-row" style="margin-top:10px"><b>Click a node row to highlight it in-game</b> (drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect. Showing '+Math.min(list.length,1200)+' of '+list.length+' nodes.</div>';
++    +'<div class="hint-row" style="margin-top:10px"><b>'+T('Click a node row to highlight it in-game')+'</b> '+T('(drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect. Showing')+' '+Math.min(list.length,1200)+' '+T('of')+' '+list.length+' '+T('nodes.')+'</div>';
+   $$('#atlasList .nrow[data-el]').forEach(row=>row.onclick=()=>{
+     const el=row.dataset.el;
+     if(atlasSel.has(el)) atlasSel.delete(el); else atlasSel.add(el);
+@@ -1857,15 +1929,15 @@ function renderState(){
+   $('#kAreaName').textContent=areaName||s.areaCode||'—';
+   $('#kArea').textContent=s.areaCode||'—';
+   const act=s.areaAct||0;
+-  $('#kAlvl').textContent=(act?'Act '+act+' · ':'')+(s.areaLevel?('lvl '+s.areaLevel):'—');
+-  $('#kMap').textContent=s.mapVisible?'yes':'no';
+-  $('#kFlask').textContent=(s.autoFlask?'on':'off')+(s.flask?' · '+s.flask:'');
+-  const fs=$('#flaskState'); if(fs) fs.textContent=(s.autoFlask?'ON':'OFF')+(s.flask?' · '+s.flask:'');
++  $('#kAlvl').textContent=(act?T('Act')+' '+act+' · ':'')+(s.areaLevel?(T('lvl')+' '+s.areaLevel):'—');
++  $('#kMap').textContent=s.mapVisible?T('yes'):T('no');
++  $('#kFlask').textContent=(s.autoFlask?T('on'):T('off'))+(s.flask?' · '+s.flask:'');
++  const fs=$('#flaskState'); if(fs) fs.textContent=(s.autoFlask?T('ON'):T('OFF'))+(s.flask?' · '+s.flask:'');
+   $('#cEnt').textContent=s.entityCount||0;
+   $('#cPoi').textContent=s.poiCount||0;
+   $('#cMon').textContent=(s.counts&&s.counts.Monster)||0;
+   $('#cLm').textContent=s.landmarkCount||0;
+-  $('#areaChip').innerHTML = (areaName||s.areaCode||'—') + ' <b>·</b> ' + (s.inGame?'in game':'town/menu');
++  $('#areaChip').innerHTML = (areaName||s.areaCode||'—') + ' <b>·</b> ' + T(s.inGame?'in game':'town/menu');
+ 
+   // Runeshape monoliths (from /state): each monolith's value-tier header (best ex · anchor · N holes)
+   // with its priced reward rows. Sorted server-side by value; hidden when the area has none.
+@@ -1876,11 +1948,11 @@ function renderState(){
+     ml.innerHTML = monos.map(m=>{
+       const tier = (m.bestEx||0)>=30 ? '#66e066' : (m.bestEx||0)>=18 ? '#e6c84d' : '#cfcfcf';
+       const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+Math.round(m.bestEx)+' ex</b> · '):'')
+-                + esc(m.anchor||'?') + ' · ' + (m.holes||0) + 'h' + (m.collected?' · <span style="opacity:.6">collected</span>':'');
++                + esc(m.anchor||'?') + ' · ' + (m.holes||0) + 'h' + (m.collected?' · <span style="opacity:.6">'+T('collected')+'</span>':'');
+       const rows=(m.rewards||[]).filter(r=>r.ex>0).slice(0,6)
+         .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+' ex</span></div>').join('');
+       return '<div style="margin:0 0 9px"><div style="margin-bottom:2px">'+hdr+'</div>'
+-           + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">no priced rewards</span>')+'</div></div>';
++           + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">'+T('no priced rewards')+'</span>')+'</div></div>';
+     }).join('');
+   } else { mc.hidden=true; ml.innerHTML=''; }
+ 
+@@ -1898,7 +1970,7 @@ async function checkVersion(){
+     const v=await getJSON('/api/version');
+     if(v && v.updateAvailable){
+       const b=$('#updateBanner'); if(!b) return;
+-      const m=$('#updateMsg'); if(m) m.textContent=' — '+(v.latest||'')+' (you have v'+(v.current||'?')+')';
++      const m=$('#updateMsg'); if(m) m.textContent=' — '+(v.latest||'')+' ('+T('you have v')+(v.current||'?')+')';
+       b.href=v.url||'#'; b.hidden=false; b.style.display='flex';
+     }
+   }catch(e){}
+@@ -1949,7 +2021,7 @@ function renderExpeditionControls(){
+       const here = present.has(d.key);
+       const style = on ? 'border-color:#e05252;background:rgba(224,82,82,.22);color:#ffaaaa' : '';
+       const dot = here ? '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff5555;margin-right:5px" title="Present in current area"></span>' : '';
+-      return '<button class="chip'+(on?' on':'')+'" data-warn="'+esc(d.key)+'" style="'+style+'">'+dot+esc(d.label)+'</button>';
++      return '<button class="chip'+(on?' on':'')+'" data-warn="'+esc(d.key)+'" style="'+style+'">'+dot+esc(T(d.label))+'</button>';
+     }).join('');
+     $$('#expDangerChips [data-warn]').forEach(b=>b.onclick=()=>{
+       const k=b.dataset.warn;
+@@ -1967,7 +2039,7 @@ function renderExpeditionControls(){
+     ut.innerHTML = expData.upsideCatalog.map(u=>{
+       const cur = rw[u.key] || {multiplier:u.defMult, increase:u.defInc};
+       return '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
+-        +'<span>'+esc(u.label)+'</span>'
++        +'<span>'+esc(T(u.label))+'</span>'
+         +'<span style="display:flex;gap:4px;align-items:center">'
+         +'<span style="opacity:.6">×</span><input class="numin" type="number" step="0.05" min="0" max="10" style="width:52px" data-rwk="'+esc(u.key)+'" data-rwf="multiplier" value="'+cur.multiplier+'">'
+         +'<span style="opacity:.6">+</span><input class="numin" type="number" step="0.05" min="0" max="10" style="width:52px" data-rwk="'+esc(u.key)+'" data-rwf="increase" value="'+cur.increase+'">'
+@@ -1985,13 +2057,13 @@ function renderExpeditionControls(){
+ function renderExpeditionLive(){
+   const d = expData; if(!d) return;
+   const st = $('#expStatus');
+-  if(!d.settings?.enabled) st.textContent = 'Planner disabled';
+-  else if(!d.hasEncounter) st.textContent = 'No expedition in area';
+-  else if(d.detonated) st.textContent = 'detonated';
+-  else st.textContent = (d.isLogbook ? 'Logbook · ' : 'Map · ') + d.searchState;
++  if(!d.settings?.enabled) st.textContent = T('Planner disabled');
++  else if(!d.hasEncounter) st.textContent = T('No expedition in area');
++  else if(d.detonated) st.textContent = T('detonated');
++  else st.textContent = T(d.isLogbook ? 'Logbook' : 'Map') + ' · ' + T(d.searchState);
+ 
+   const btnStart = $('#expStart'), btnStop = $('#expStop');
+-  if(btnStart){ btnStart.disabled = !!d.startBlockedReason; btnStart.title=d.startBlockedReason||''; }
++  if(btnStart){ btnStart.disabled = !!d.startBlockedReason; btnStart.title=d.startBlockedReason?T(d.startBlockedReason):''; }
+   if(btnStop) btnStop.hidden = d.searchState !== 'searching';
+ 
+   const present = new Set(d.presentDangerKeys || []);
+@@ -2003,31 +2075,31 @@ function renderExpeditionLive(){
+   const sum = $('#expSummary');
+   if(sum){
+     if(!d.hasEncounter){
+-      sum.innerHTML = '<span style="opacity:.65;font-size:12px">Enter a map or Logbook with an Expedition encounter to scan remnants and plan explosive placement.</span>';
++      sum.innerHTML = '<span style="opacity:.65;font-size:12px">'+T('Enter a map or Logbook with an Expedition encounter to scan remnants and plan explosive placement.')+'</span>';
+     } else {
+       const chip = (k,v,col)=>'<span class="chip" style="cursor:default'+(col?';color:'+col:'')+'">'+k+': <b>'+v+'</b></span>';
+       sum.innerHTML =
+-        chip('Explosives', d.counterVerified ? d.remainingExplosives+'/'+d.totalExplosives : 'HUD count unavailable', '#ffd24d') +
+-        chip('Radius', Math.round(d.radiusGrid)+'g'+(d.radiusBonusPct?' (+'+d.radiusBonusPct+'%)':'')) +
+-        chip('Range', Math.round(d.rangeGrid)+'g'+(d.rangeBonusPct?' (+'+d.rangeBonusPct+'%)':'')) +
+-        chip('Remnants', d.remnantCount) +
+-        chip('Runic', d.runicCount, '#73a6ff') +
+-        chip('Chests', d.chestCount, '#e6c84d') +
+-        (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+' ex)', '#66e066') : '') +
+-        (d.caveCount ? chip('Caves', d.caveCount, '#66e066') : '') +
+-        (d.bossCount ? chip('Boss', d.bossCount, '#ff7300') : '') +
+-        (d.warningCount ? chip('Avoid (Red X)', d.warningCount, '#ff6666') : '');
++        chip(T('Explosives'), d.counterVerified ? d.remainingExplosives+'/'+d.totalExplosives : T('HUD count unavailable'), '#ffd24d') +
++        chip(T('Radius'), Math.round(d.radiusGrid)+'g'+(d.radiusBonusPct?' (+'+d.radiusBonusPct+'%)':'')) +
++        chip(T('Range'), Math.round(d.rangeGrid)+'g'+(d.rangeBonusPct?' (+'+d.rangeBonusPct+'%)':'')) +
++        chip(T('Remnants'), d.remnantCount) +
++        chip(T('Runic'), d.runicCount, '#73a6ff') +
++        chip(T('Chests'), d.chestCount, '#e6c84d') +
++        (d.monolithCount ? chip(T('Monoliths'), d.monolithCount+' ('+Math.round(d.monolithTotalEx)+' ex)', '#66e066') : '') +
++        (d.caveCount ? chip(T('Caves'), d.caveCount, '#66e066') : '') +
++        (d.bossCount ? chip(T('Boss'), d.bossCount, '#ff7300') : '') +
++        (d.warningCount ? chip(T('Avoid (Red X)'), d.warningCount, '#ff6666') : '');
+     }
+   }
+ 
+   const sw = $('#expStepsWrap'), tbl = $('#expStepsTbl'), hdr = $('#expScoreHdr');
+   if(d.plan && d.plan.steps && d.plan.steps.length){
+     sw.hidden = false;
+-    hdr.innerHTML = 'Best Score: <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
+-      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+' ex</b>' : '')
+-      + ' · '+d.plan.iterations+' iters · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
+-      + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">WARNING: '+d.plan.warningsHit+' avoided remnant(s) hit</b>' : ' · <span style="color:#66e066">0 warnings hit</span>');
+-    tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>Grid</th><th>+Score</th><th>Running</th><th>+Rem</th><th>+Loot</th><th>Warn</th><th>High-Value Capture</th></tr>'
++    hdr.innerHTML = T('Best Score')+': <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
++      + (d.plan.totalMonolithEx>0 ? ' · '+T('Captured Monoliths')+': <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+' ex</b>' : '')
++      + ' · '+d.plan.iterations+' '+T('iters')+' · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
++      + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">'+T('WARNING:')+' '+d.plan.warningsHit+' '+T('avoided remnant(s) hit')+'</b>' : ' · <span style="color:#66e066">'+T('0 warnings hit')+'</span>');
++    tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>'+T('Grid')+'</th><th>'+T('+Score')+'</th><th>'+T('Running')+'</th><th>'+T('+Rem')+'</th><th>'+T('+Loot')+'</th><th>'+T('Warn')+'</th><th>'+T('High-Value Capture')+'</th></tr>'
+       + d.plan.steps.map(s=>'<tr style="border-bottom:1px solid rgba(255,255,255,.05)">'
+         +'<td style="padding:3px 6px;color:#ffd24d">#'+s.index+'</td>'
+         +'<td style="padding:3px 6px">('+s.x+','+s.y+')</td>'
+@@ -2047,7 +2119,7 @@ function renderExpeditionLive(){
+       const bdr = bad ? 'border-color:#e05252;background:rgba(224,82,82,.10)' : '';
+       return '<div style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;'+bdr+'">'
+         +'<div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="opacity:.7">('+r.x+','+r.y+')</span>'
+-        +(bad ? '<b style="color:#ff6666">X '+esc(r.warning)+'</b>' : '<span style="color:#66e066">Safe</span>')+'</div>'
++        +(bad ? '<b style="color:#ff6666">X '+esc(T(r.warning))+'</b>' : '<span style="color:#66e066">'+T('Safe')+'</span>')+'</div>'
+         +'<div style="opacity:.85;line-height:1.35">'+r.mods.map(m=>'<span style="color:'+(m.startsWith('-')?'#f28b82':'#81c995')+'">'+esc(m)+'</span>').join(' · ')+'</div></div>';
+     }).join('');
+   } else { rw.hidden = true; }
+@@ -2064,12 +2136,17 @@ function wireExpedition(){
+   $$('[data-exps]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exps]=el.value; saveExpedition(); }));
+ }
+ 
+-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
+-loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
+-tick(); setInterval(tick, 1000);
+-checkVersion();
++(async()=>{
++  try{ const s=await getJSON('/api/settings'); if(s&&s.russianLanguage) enableRu(); }catch(e){}
++  wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
++  loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
++  tick(); setInterval(tick, 1000);
++  checkVersion();
++})();
+ </script>
+ </body>
+ </html>
+ """;
++
++    public static readonly string Page = PageHtml.Replace("<!--RU_SCRIPT-->", DashboardRussian.Script);
+ }
+diff --git a/src/POE2Radar.Overlay/Web/DashboardRussian.cs b/src/POE2Radar.Overlay/Web/DashboardRussian.cs
+new file mode 100644
+index 0000000..a0d0113
+--- /dev/null
++++ b/src/POE2Radar.Overlay/Web/DashboardRussian.cs
+@@ -0,0 +1,684 @@
++namespace POE2Radar.Overlay.Web;
++
++/// <summary>Russian UI translation layer ("Special for silly Fotoshka"). Opt-in via the
++/// russianLanguage setting; translates static + dynamically generated dashboard text/attributes at runtime,
++/// leaving game data (map/item/mod names) untouched.</summary>
++internal static class DashboardRussian
++{
++    public const string Script = """
++<script>
++let RU_ON=false;
++const RU_ATTRS=["title","placeholder","aria-label"];
++const RU_DICT={
++"POE2Radar — Console":"POE2Radar — Консоль",
++"⬆ Update available":"⬆ Доступно обновление",
++"Download →":"Скачать →",
++"offline":"офлайн",
++"live":"онлайн",
++"Life":"Жизнь",
++"Energy Shield":"Энергетический щит",
++"Mana":"Мана",
++"Zone":"Зона",
++"Area":"Локация",
++"Area code":"Код локации",
++"Act / Level":"Акт / Уровень",
++"Map open":"Карта открыта",
++"Auto-flask":"Авто-фляга",
++"Census":"Перепись",
++"Entities":"Сущности",
++"Points of Int.":"Точки интереса",
++"Monsters":"Монстры",
++"Landmarks":"Ориентиры",
++"Monolith Rewards":"Награды монолитов",
++"Rules":"Правила",
++"Atlas":"Атлас",
++"Expedition":"Экспедиция",
++"Item Value":"Ценность предметов",
++"Settings":"Настройки",
++"Display Rules":"Правила отображения",
++"· one ordered ruleset — first match wins":"· единый упорядоченный набор — срабатывает первое совпадение",
++"The single source of truth for how every entity draws. Each entity is matched":"Единый источник правил отрисовки сущностей. Каждая сущность проверяется",
++"top–to–bottom":"сверху вниз",
++"; the":";",
++"first enabled rule that matches":"первое включённое совпавшее правило",
++"decides everything — its icon & color, whether it’s hidden, whether it shows an HP bar, and whether it’s auto-pathed. Reorder with ▲/▼ to change precedence. A rule matches on any mix of":"решает всё — иконку и цвет, скрыта ли сущность, показывать ли здоровье и строить ли автопуть. Порядок меняется кнопками ▲/▼. Правило может соответствовать любому набору из:",
++"type, metadata terms, monster mods (auras/buffs), rarity, reaction, life, chest/POI/encounter state":"тип, термины метаданных, моды монстров (ауры/баффы), редкость, реакция, жизнь, состояние сундука/POI/встречи",
++"; a blank condition means “any”. No more conflicting filters — if two rules could match, the higher one wins.":"; пустое условие означает «любое». Конфликтов больше нет — если подходят два правила, побеждает верхнее.",
++"+ Add from game data…":"+ Добавить из данных игры…",
++"+ Add blank rule":"+ Добавить пустое правило",
++"Hidden":"Скрытое",
++"· cull entirely from radar, list & nav":"· полностью убрать из радара, списка и навигации",
++"A stronger cut than a Hide rule: entities whose metadata contains a pattern (or matches a":"Более жёсткий, чем правило «Скрыть»: сущности, чьи метаданные содержат шаблон (или подходят под",
++"glob) are removed":"маску), удаляются",
++"everywhere":"везде",
++"— overlay, entity list, and navigation — before the display rules even run.":"— из оверлея, списка сущностей и навигации — ещё до применения правил отображения.",
++"+ Hide":"+ Скрыть",
++"✓ saved to config":"✓ сохранено в конфиг",
++"· curated map labels — view, fix, share":"· метки карты — просмотр, правка, обмен",
++"The built-in “known” map features (boss arenas, exits, loot, waypoints…), labelled per area. Rename a wrong label, add your own, or hide a bad entry.":"Встроенные «известные» объекты карты (арены боссов, выходы, добыча, вейпоинты…), подписанные по областям. Исправьте неверную метку, добавьте свою или скройте лишнюю запись.",
++"Export":"Экспорт",
++"a corrected list to share or submit for baking into a release;":"исправленный список, чтобы поделиться или отправить на включение в релиз;",
++"Import":"Импорт",
++"to load one. (For how a tile":"загрузить его. (Как тайл",
++"draws":"рисуется",
++"— icon/color/hide — use a Tile rule on the Rules tab; this is just the labels.)":"— иконка/цвет/скрытие — задаётся правилом «Тайл» на вкладке «Правила»; здесь только метки.)",
++"This area only":"Только эта область",
++"Import…":"Импорт…",
++"+ Add":"+ Добавить",
++"↻ Refresh":"↻ Обновить",
++"Open the Atlas in-game, then":"Откройте атлас в игре, затем нажмите",
++"Refresh":"Обновить",
++". Each row is a map type or rolled content read from memory. Per row toggle":". Каждая строка — тип карты или выпавший контент, прочитанный из памяти. Для каждой строки переключайте",
++"☑ Highlight":"☑ Подсветка",
++"(ring it in-game),":"(обвести на карте в игре),",
++"⇢ Nav":"⇢ Маршрут",
++"(draw a route to it),":"(построить маршрут к ней),",
++"➤ Arrow":"➤ Стрелка",
++"(edge pointer when off-screen) — independent. Click any column header to sort. Hover a tile in-game + press":"(указатель у края, когда цель за экраном) — независимо. Клик по заголовку столбца сортирует. Наведите на тайл в игре и нажмите",
++"to inspect it.":"чтобы осмотреть его.",
++"Quick set:":"Быстрый набор:",
++"Castles":"Замки",
++"Outposts":"Форпосты",
++"★ Citadels":"★ Цитадели",
++"☠ Deadly Boss":"☠ Смертельный босс",
++"Bosses":"Боссы",
++"Towers":"Башни",
++"Uniques":"Уникальные",
++"Hideouts":"Убежища",
++"★ Mageblood":"★ Mageblood",
++"Hide completed":"Скрыть пройденные",
++"Hide accessible":"Скрыть доступные",
++"Content icons":"Иконки контента",
++"Icon size":"Размер иконок",
++"Arrow spacing":"Шаг стрелок",
++"All":"Все",
++"Kind":"Тип",
++"Type":"Вид",
++"Content":"Контент",
++"Reward":"Награда",
++"Map":"Карта",
++"Active only":"Только активные",
++"Clear all":"Очистить всё",
++"Open the Atlas in-game + Refresh to list filters.":"Откройте атлас в игре и нажмите «Обновить», чтобы увидеть фильтры.",
++"Hideout rewards":"Награды убежищ",
++"fogged only":"только в тумане",
++"Open the Atlas in-game + Refresh to read hideouts.":"Откройте атлас в игре и нажмите «Обновить», чтобы прочитать убежища.",
++"Maps to run = fewest hops from the accessible-now frontier over the Atlas connection graph. Click a row to highlight it in-game; when it is off-screen the overlay draws an edge arrow pointing at it. Atlas Hideout map nodes (Felled / Shrine / Canal / Limestone) are listed even while locked/fogged; Player Hideout reward nodes appear only when the server has placed them on your atlas.":"«Карт до цели» = минимальное число переходов от доступной сейчас границы по графу связей атласа. Клик по строке подсветит цель в игре; если цель за экраном, оверлей нарисует стрелку к ней. Узлы-карты «Убежище атласа» (Felled / Shrine / Canal / Limestone) показываются даже закрытыми/в тумане; наградные узлы «Убежище игрока» появляются только когда сервер разместил их на вашем атласе.",
++"Map colour groups":"Цветовые группы карт",
++"recolour a whole category at once (Citadels, Halls, Uniques…)":"перекрасить целую категорию сразу (Цитадели, Залы, Уникальные…)",
++"+ Add group":"+ Добавить группу",
++"Expedition Explosive Planner":"Планировщик взрывчатки Экспедиции",
++"no encounter":"нет встречи",
++"▶ Start Search":"▶ Начать поиск",
++"■ Stop":"■ Стоп",
++"✕ Clear":"✕ Очистить",
++"All Expedition settings and scoring live here in the web app. The in-game overlay strictly renders":"Все настройки и расчёт Экспедиции — здесь, в веб-приложении. Оверлей в игре рисует только",
++"explosive blast circles, pathing lines (#1–#N), and red X markers on avoided remnants":"круги взрыва, линии маршрута (#1–#N) и красные кресты на избегаемых останках",
++"Detected Remnants in Area":"Найденные останки в области",
++"Bricking / Danger Remnants":"Ломающие / опасные останки",
++"· avoided by planner & marked with a red X":"· избегаются планировщиком и помечаются красным X",
++"Toggle mods that brick or threaten your build. Highlighted with a dot when present in your current Expedition.":"Отметьте моды, которые ломают или угрожают вашему билду. Присутствующие в текущей Экспедиции отмечены точкой.",
++"Overlay & Explosives":"Оверлей и взрывчатка",
++"Enable Expedition overlay":"Включить оверлей экспедиции",
++"Planned explosive circles":"Планируемые круги взрывчатки",
++"purple blast rings for suggested placements":"фиолетовые кольца для предложенных точек",
++"Placed explosive circles":"Заряженные круги взрывчатки",
++"live blast rings for charges you placed":"кольца для уже установленных зарядов",
++"Merge overlapping circles":"Объединять пересекающиеся круги",
++"draw outer perimeter only":"рисовать только внешний контур",
++"Pathing in 3D world":"Маршрут в 3D-мире",
++"connect Detonator → #1 → #N":"соединяет Детонатор → #1 → #N",
++"Pathing on large map":"Маршрут на большой карте",
++"Red X on bricking remnants":"Красный X на ломающих останках",
++"shows why the path curves away":"показывает, почему маршрут обходит их",
++"Hide A* nav lines in Grand Expeditions":"Скрыть A* линии навигации в Больших экспедициях",
++"keeps monolith reward values visible without path clutter":"оставляет цены наград монолитов без лишних линий",
++"Calculate path hotkey":"Горячая клавиша расчёта маршрута",
++"starts the read-only explosive planner during an active Expedition":"запускает планировщик взрывчатки во время активной Экспедиции",
++"Explosives override":"Переопределение взрывчатки",
++"0 = auto-read from HUD":"0 = читать из HUD автоматически",
++"Radius override (grid)":"Переопределение радиуса (сетка)",
++"0 = auto (30 + area %)":"0 = авто (30 + % области)",
++"Range override (grid)":"Переопределение дальности (сетка)",
++"0 = auto (87 + area %)":"0 = авто (87 + % области)",
++"Search time (seconds)":"Время поиска (секунды)",
++"Search threads":"Потоки поиска",
++"Target Weights":"Веса целей",
++"Monolith value weight (per 1 ex)":"Вес ценности монолита (за 1 ex)",
++"high-value monoliths (e.g. 222 ex) pull the explosive path":"ценные монолиты (напр. 222 ex) притягивают маршрут взрывчатки",
++"Runic Monster (map)":"Рунический монстр (карта)",
++"Runic Monster (logbook)":"Рунический монстр (логбук)",
++"Normal Monster":"Обычный монстр",
++"Currency Chest":"Сундук валюты",
++"League / Artifact Chest":"Сундук лиги / артефактов",
++"Waystone / Map Chest":"Сундук Waystone / карт",
++"Unique Chest":"Уникальный сундук",
++"Other Chests":"Другие сундуки",
++"Logbook Cave (Runic × / Artifact ×)":"Пещера в логбуке (Рунич. × / Артеф. ×)",
++"Logbook Boss (Runic ×)":"Босс в логбуке (Рунич. ×)",
++"Reset Defaults":"Сбросить по умолчанию",
++"✓ saved":"✓ сохранено",
++"Remnant Upside Modifiers":"Положительные модификаторы останков",
++"· Multiplier × (1 + Increase) applied to same & later explosives":"· множитель × (1 + прибавка) применяется к текущей и следующим взрывчаткам",
++"Language":"Язык",
++"Russian translation":"Русский перевод",
++"Translate the whole interface to Russian. Special for silly Fotoshka.":"Перевести весь интерфейс на русский. Special for silly Fotoshka.",
++"Radar Display":"Отображение радара",
++"Show terrain":"Показывать местность",
++"walkable-terrain bitmap":"растровая карта проходимой местности",
++"Distant entities":"Дальние сущности",
++"Read the sleeping entity map for far monsters, chests and Abyss markers (experimental)":"Читать карту спящих сущностей для далёких монстров, сундуков и меток Бездны (экспериментально)",
++"Remember Abyss markers":"Запоминать метки Бездны",
++"retain observed pits, cracks and depths entrances until leaving the area; display rules still apply":"сохранять увиденные ямы, трещины и входы в глубины до выхода из области; правила отображения действуют",
++"Room landmarks":"Ориентиры комнат",
++"Discover campaign objectives from AreaGraph rooms (experimental)":"Находить цели кампании в комнатах AreaGraph (экспериментально)",
++"Community landmarks":"Ориентиры сообщества",
++"additional area-scoped tile and live entity targets":"дополнительные цели по тайлам и живым сущностям в пределах области",
++"Auto-select community targets":"Автовыбор целей сообщества",
++"on first area entry when category Auto-Radar is off":"при первом входе в область, если категория Авто-радара выключена",
++"Clean objective markers":"Чистые маркеры целей",
++"prefer precise live targets, suppress duplicates and retire completed objectives":"предпочитать точные живые цели, убирать дубли и завершённые цели",
++"Battlefield advisor":"Советник поля боя",
++"Suggest troop placement from enemy traits, tags and resistances (experimental)":"Рекомендовать расстановку войск по чертам, тегам и сопротивлениям врага (экспериментально)",
++"Reserve siege slot":"Резервировать слот осады",
++"Reserve B3 for siege in the placement plan":"Резервировать B3 под осаду в плане расстановки",
++"Trial of the Sekhemas":"Испытание Секем",
++"Recommended floor route and trial objective markers":"Рекомендуемый маршрут этажа и маркеры целей испытания",
++"Sekhemas room preference":"Предпочтение комнат Секем",
++"Balanced":"Баланс",
++"Preserve honour":"Беречь честь",
++"Rewards":"Награды",
++"No-hit":"Без урона",
++"Show player blip":"Показывать метку игрока",
++"blue dot marking your own position":"синяя точка с вашей позицией",
++"Always show overlay":"Всегда показывать оверлей",
++"draw even when PoE2 isn’t focused (e.g. while tweaking this dashboard); auto-flask stays focus-gated":"рисовать, даже когда PoE2 не в фокусе (напр. при настройке дашборда); авто-фляга работает только в фокусе",
++"Hide junk entities":"Скрывать хлам-сущности",
++"suppress cosmetic / FX / daemon dots":"убирать декоративные / FX / служебные точки",
++"Navigation paths":"Навигационные пути",
++"draw A* routes to selected landmarks":"рисовать A* маршруты к выбранным ориентирам",
++"Partial navigation routes":"Частичные маршруты навигации",
++"stop at the closest reachable point if a full path is unavailable":"останавливаться в ближайшей достижимой точке, если полный путь недоступен",
++"Curated landmark names":"Курируемые имена ориентиров",
++"community labels (boss / reward / exits)":"метки сообщества (босс / награда / выходы)",
++"Overlay FPS cap":"Лимит FPS оверлея",
++"lower = less load on the game; 60 is smooth for a radar (15–360)":"меньше = ниже нагрузка на игру; 60 для радара плавно (15–360)",
++"Campaign Auto-Radar":"Авто-радар кампании",
++"Automatic routes":"Автоматические маршруты",
++"includes room and community objectives; updates as targets are discovered":"включает цели комнат и сообщества; обновляется по мере обнаружения целей",
++"Exits & entrances":"Выходы и входы",
++"Waypoints":"Вейпоинты",
++"Checkpoints":"Чекпоинты",
++"Campaign rewards":"Награды кампании",
++"passives, permanent bonuses and quest rewards":"пассивки, постоянные бонусы и награды заданий",
++"Mechanics":"Механики",
++"Manual route choices remain available. F7 clears routes in the current instance; toggling Auto-Radar again resumes discovery.":"Ручной выбор маршрутов остаётся доступным. F7 очищает маршруты в текущем инстансе; повторное включение Авто-радара возобновляет поиск.",
++"Monster HP Bars":"Полоски здоровья монстров",
++"· by rarity":"· по редкости",
++"Toggle the bar on/off per rarity with the":"Включайте и выключайте полоску для каждой редкости галочкой",
++"On":"Вкл",
++"checkbox — uncheck all to disable HP bars entirely, or leave only the rarities you want. The rest sets the bar":"— снимите все галочки, чтобы отключить полоски совсем, или оставьте нужные редкости. Остальное задаёт",
++"geometry":"геометрию",
++"per rarity.":"полоски по редкости.",
++"Rarity":"Редкость",
++"Width":"Ширина",
++"Border":"Рамка",
++"Thick":"Толщина",
++"Normal":"Обычный",
++"Magic":"Магический",
++"Rare":"Редкий",
++"Unique":"Уникальный",
++"Height":"Высота",
++"Offset X":"Смещение X",
++"Offset Y":"Смещение Y",
++"Bar fill follows the monster icon color; set border color & thickness per rarity (thickness 0 = no border). Offset Y negative = above the mob.":"Заливка полоски берёт цвет иконки монстра; цвет и толщина рамки задаются по редкости (толщина 0 = без рамки). Отрицательное смещение Y = выше монстра.",
++"Terrain":"Местность",
++"· walkable overlay":"· оверлей проходимости",
++"Interior fill":"Заливка внутри",
++"wash over walkable cells":"заливка проходимых клеток",
++"Wall edge":"Край стен",
++"outlines around rooms":"контуры комнат",
++"Edits rebuild the terrain bitmap; use “Show terrain” above to hide it entirely.":"Изменения перестраивают битмап местности; чтобы скрыть его полностью, снимите «Показывать местность» выше.",
++"Map Calibration":"Калибровка карты",
++"Scale multiplier":"Множитель масштаба",
++"projection scale of the map overlay":"масштаб проекции оверлея карты",
++"Adjust here — changes apply live (no in-game hotkeys).":"Настраивайте здесь — изменения применяются сразу (без горячих клавиш в игре).",
++"Auto-Flask":"Авто-фляга",
++"Life flask triggers on":"Фляга жизни срабатывает по",
++"which pool the life flask key watches — ES is ignored if your build has none":"за каким пулом следит клавиша фляги жизни — щит игнорируется, если его нет у билда",
++"Health %":"Здоровье %",
++"Energy Shield %":"Энергетический щит %",
++"Either (HP or ES)":"Любое (HP или ES)",
++"Life threshold %":"Порог жизни %",
++"tap life flask below this Life %":"нажимать флягу жизни ниже этого % здоровья",
++"ES threshold %":"Порог ES %",
++"tap life flask below this Energy Shield % (ES / Either modes)":"нажимать флягу жизни ниже этого % щита (режимы ES / Любое)",
++"Mana threshold %":"Порог маны %",
++"tap mana flask below this Mana %":"нажимать флягу маны ниже этого % маны",
++"Life flask key":"Клавиша фляги жизни",
++"Mana flask key":"Клавиша фляги маны",
++"Life cooldown":"Кулдаун жизни",
++"min ms between life taps":"мин. мс между нажатиями фляги жизни",
++"Mana cooldown":"Кулдаун маны",
++"min ms between mana taps":"мин. мс между нажатиями фляги маны",
++"F8 toggles auto-flask in-game. Status:":"F8 переключает авто-флягу в игре. Статус:",
++"General Pricing":"Общие цены",
++"· poe.ninja":"· poe.ninja",
++"These apply to":"Применяется ко",
++"everything priced":"всему, что оценивается",
++"below — ground loot, hover, monolith & ritual rewards. Prices come from poe.ninja for the detected league.":"ниже — добыча на земле, наведение, награды монолитов и ритуала. Цены берутся с poe.ninja для определённой лиги.",
++"Price league":"Лига цен",
++"leave blank to auto-detect your league (HC/SC/Standard) from the game":"оставьте пустым для автоопределения лиги (HC/SC/Standard) из игры",
++"Low-listing warning":"Предупреждение о малом числе лотов",
++"flag a price backed by fewer than N live listings with a “?” (possible mislisting). 0 = never flag":"помечать цену, подтверждённую менее чем N живыми лотами, знаком «?» (возможная ошибка). 0 = не помечать",
++"Pricing status:":"Статус цен:",
++"Ground Loot":"Добыча на земле",
++"Show ground loot value":"Показывать ценность добычи на земле",
++"draw a value label over dropped items on the map":"рисовать метку цены над выпавшими предметами на карте",
++"Show a label for these categories:":"Показывать метку для категорий:",
++"Currency":"Валюта",
++"Forgemarks":"Forgemarks",
++"Runes":"Руны",
++"Soul Cores":"Ядра душ",
++"Uncut Gems":"Неогранённые камни",
++"Essences":"Эссенции",
++"Fragments":"Фрагменты",
++"Tablets":"Таблички",
++"Delirium":"Бред",
++"Idols":"Идолы",
++"Abyss":"Бездна",
++"Ritual":"Ритуал",
++"Breach":"Разлом",
++"Minimum value to show, per bucket (Ex) — drops below the floor are hidden:":"Минимальная цена для показа по группам (Ex) — что ниже порога, скрывается:",
++"Uniques min":"Мин. уникальные",
++"hide uniques under this (Ex)":"скрывать уникальные дешевле этой цены (Ex)",
++"Currency min":"Мин. валюта",
++"hide currency under this (Ex)":"скрывать валюту дешевле этой цены (Ex)",
++"Other min":"Мин. прочее",
++"runes / essences / fragments / … (Ex)":"руны / эссенции / фрагменты / … (Ex)",
++"Highlight threshold":"Порог подсветки",
++"border/emphasis at or above this value (Ex)":"рамка/акцент при цене от этого значения (Ex)",
++"Currency-relative price colours":"Цвета цен относительно валюты",
++"gray, green, yellow, cyan and magenta using Chaos and Divine exchange rates":"серый, зелёный, жёлтый, голубой и пурпурный по курсам Chaos и Divine",
++"Unidentified uniques reveal their NAME + value; everything else (identified uniques, currency, runes, essences, …) shows the value only.":"Нераспознанные уникальные показывают ИМЯ + цену; остальное (распознанные уникальные, валюта, руны, эссенции, …) показывает только цену.",
++"Vendor & stash highlights":"Подсветка у торговца и в тайнике",
++"Enable item highlights":"Включить подсветку предметов",
++"show matching item borders in vendor and stash grids":"показывать рамки подходящих предметов в сетках торговца и тайника",
++"Vendor":"Торговец",
++"Stash":"Тайник",
++"+ Add highlight rule":"+ Добавить правило подсветки",
++"Rare gear build fit":"Оценка редкого снаряжения под билд",
++"Show build fit on hover":"Показывать соответствие билду при наведении",
++"estimate how well rolled affixes suit bundled community build profiles":"оценивает, насколько выпавшие аффиксы подходят профилям билдов сообщества",
++"Candidate score":"Минимальный счёт",
++"Flag high-level unidentified bases":"Отмечать высокоуровневые нераспознанные базы",
++"Minimum item level":"Минимальный уровень предмета",
++"On Hover":"При наведении",
++"Show item value on hover":"Показывать ценность предмета при наведении",
++"a price chip beside the game tooltip in inventory / stash / vendor / reward UIs":"чип с ценой рядом с подсказкой игры в инвентаре / тайнике / у торговца / в наградах",
++"Gear inspection":"Осмотр снаряжения",
++"Show item level, sockets and rolled explicit mods on hover (experimental)":"Показывать уровень предмета, гнёзда и выпавшие явные моды при наведении (экспериментально)",
++"emphasize the chip at or above this (stack) value (Ex)":"выделять чип при цене (стопки) от этого значения (Ex)",
++"Hovering is explicit intent, so this ignores the ground category toggles & value floors — any priced item shows. Stacks show the per-unit price and the stack total.":"Наведение — явное намерение, поэтому здесь игнорируются категории наземной добычи и пороги — показывается любой оценённый предмет. Стопки показывают цену за штуку и сумму стопки.",
++"Stash & Inventory Value":"Стоимость тайника и инвентаря",
++"Enabled":"Включено",
++"estimate the value of visible stash items and backpack contents":"оценивать стоимость видимых предметов тайника и содержимого сумки",
++"Value on each item":"Цена на каждом предмете",
++"Totals and top items":"Итоги и топ предметов",
++"Include inventory":"Учитывать инвентарь",
++"Minimum label value (Ex)":"Мин. цена метки (Ex)",
++"Highlight threshold (Ex)":"Порог подсветки (Ex)",
++"Top items":"Топ предметов",
++"Totals cover the visible items of the open tab. A partial read is marked in the panel. Click its title to collapse it.":"Итоги охватывают видимые предметы открытой вкладки. Частичное чтение отмечается в панели. Клик по заголовку сворачивает её.",
++"· expedition":"· экспедиция",
++"Read and price runeshape rewards using the recovered 1.0 rune layout. Unknown anchors produce no predictions.":"Читать и оценивать награды рун по восстановленной раскладке рун 1.0. Неизвестные якоря не дают прогноза.",
++"Min value to show / auto-path":"Мин. цена для показа / автопути",
++"hide the monolith entirely (icon, panel, auto-nav) below this (Ex). 0 = show every monolith":"полностью скрывать монолит (иконка, панель, автопуть) ниже этого значения (Ex). 0 = показывать все монолиты",
++"green value tier at or above this (Ex)":"зелёный уровень цены от этого значения (Ex)",
++"Hide collected":"Скрывать собранные",
++"drop monoliths whose reward was already claimed":"убирать монолиты с уже забранной наградой",
++"Show reward panel":"Показывать панель наград",
++"the in-overlay nearby-monolith reward list":"список наград ближайших монолитов в оверлее",
++"Show map label":"Показывать метку на карте",
++"draw value + top reward at the icon":"рисовать цену + главную награду у иконки",
++"Currency Exchange":"Обмен валюты",
++"· Kalguur market":"· рынок Калгуур",
++"show the order-book depth panel when the exchange is open":"показывать панель стакана заявок при открытом обмене",
++"Max rows":"Макс. строк",
++"ladder rows to show per side":"строк стакана с каждой стороны",
++"The exchange guide shows I Want per I Have, available stock and an estimated fill for whole lots.":"Гайд обмена показывает «Хочу» за «Отдаю», доступный запас и оценку исполнения целых лотов.",
++"pattern or glob to hide (e.g. AbyssCrack, *Daemon*)":"шаблон или маска для скрытия (напр. AbyssCrack, *Daemon*)",
++"filter by area / tile / label…":"фильтр по области / тайлу / метке…",
++"area (e.g. P2_3, or *)":"область (напр. P2_3 или *)",
++"tile path / pattern":"путь / шаблон тайла",
++"label":"метка",
++"Re-read the open Atlas":"Перечитать открытый атлас",
++"How it works":"Как это работает",
++"Hide maps you've already completed (declutter)":"Скрыть уже пройденные карты (убрать лишнее)",
++"Hide maps you can run right now":"Скрыть карты, доступные сейчас",
++"Draw in-game content art above tracked + fogged maps":"Рисовать арт контента над отслеживаемыми и скрытыми туманом картами",
++"Content icon size (px)":"Размер иконки контента (px)",
++"Spacing of the directional arrows along routes":"Шаг стрелок вдоль маршрутов",
++"search…":"поиск…",
++"filter reward (e.g. Mageblood)":"фильтр по награде (напр. Mageblood)",
++"Show only hideouts the game still hides under fog":"Показывать только убежища, скрытые туманом",
++"auto-detect":"автоопределение",
++"Arrow":"Стрелка",
++"Arrow: edge arrow toward it when off-screen (click to sort)":"Стрелка: указатель у края, когда цель за экраном (клик для сортировки)",
++"Atlas Hideout map (unlocks a hideout tileset)":"Карта убежища атласа (открывает набор убежища)",
++"Badge":"Бейдж",
++"Highlight":"Подсветка",
++"Highlight: ring the map in-game (click to sort)":"Подсветка: обвести карту в игре (клик для сортировки)",
++"Nav":"Маршрут",
++"Nav-to: draw a route to it (click to sort)":"Маршрут: построить путь к цели (клик для сортировки)",
++"Hideout reward":"Награда убежища",
++"Item types, comma-separated (any if blank)":"Типы предметов через запятую (пусто = любые)",
++"Mods: Life>=25+Resistance>=10, Spirit>=10":"Моды: Life>=25+Resistance>=10, Spirit>=10",
++"Name (e.g. Expedition)":"Название (напр. Экспедиция)",
++"Present in current area":"Присутствует в текущей области",
++"Rarities (Normal, Magic, Rare, Unique)":"Редкости (Normal, Magic, Rare, Unique)",
++"Raw mods: Fire+Projectiles (AND), ManaSiphon (OR)":"Сырые моды: Fire+Projectiles (AND), ManaSiphon (OR)",
++"Raw monster mod expression":"Сырое выражение модов монстров",
++"Rule name":"Название правила",
++"Search mod name, ID or enter a glob":"Поиск мода по имени, ID или маска",
++"Select this alternative":"Выбрать эту альтернативу",
++"click = highlight in-game":"клик = подсветка в игре",
++"click row = toggle Highlight":"клик по строке = переключить подсветку",
++"close":"закрыть",
++"enabled":"включено",
++"filter by name / metadata / tile path / mod id…":"фильтр по имени / метаданным / пути тайла / id мода…",
++"group name":"название группы",
++"hide matching entities entirely":"полностью скрыть подходящие сущности",
++"higher precedence":"выше приоритет",
++"label (optional)":"метка (необяз.)",
++"lower precedence":"ниже приоритет",
++"match terms, comma-separated (e.g. Strongbox, StrongBoxes)":"термины совпадения через запятую (напр. Strongbox, StrongBoxes)",
++"match: metadata terms, comma-separated (blank = any)":"совпадение: термины метаданных через запятую (пусто = любое)",
++"one map name per line":"одно имя карты на строку",
++"qualify as an auto-path navigation target":"считать целью автопути",
++"remove":"удалить",
++"rule name":"название правила",
++"toggle nav-to (route)":"переключить маршрут",
++"toggle off-screen arrow":"переключить стрелку к краю",
++"(hidden)":"(скрыто)",
++"loading…":"загрузка…",
++"pricing unavailable":"цены недоступны",
++"not started":"не запущено",
++"fetching…":"загрузка…",
++"no league":"нет лиги",
++"fetch returned no rows":"сервер вернул пустые данные",
++"no cache; will fetch":"кэша нет; будет загрузка",
++"outdated price cache; will fetch":"устаревший кэш цен; будет загрузка",
++"Panel / badge":"Панель / бейдж",
++"Minimum sockets":"Минимум гнёзд",
++"Item":"Предмет",
++"Both":"Везде",
++"Npc":"Торговец",
++"Stash":"Тайник",
++"Remove":"Убрать",
++"Applies to":"Применяется к",
++"all types":"все типы",
++"Chests":"Сундуки",
++"Misc / POI":"Разное / POI",
++"NPCs":"NPC",
++"Transitions":"Переходы",
++"Correct the raw mod expression to edit its groups.":"Исправьте сырое выражение модов, чтобы редактировать группы.",
++"Any monster mods":"Любые моды монстров",
++"Add AND":"Добавить И",
++"Add OR":"Добавить ИЛИ",
++"AND":"И",
++"OR":"ИЛИ",
++"Monster":"Монстр",
++"Chest":"Сундук",
++"Object":"Объект",
++"Other":"Прочее",
++"Transition":"Переход",
++"Player":"Игрок",
++"Tile":"Тайл",
++"Reaction":"Реакция",
++"POI":"POI",
++"Encounter":"Встреча",
++"Hostile":"Враждебный",
++"Friendly":"Дружелюбный",
++"Alive":"Живой",
++"Dead":"Мёртвый",
++"Opened":"Открыт",
++"Unopened":"Закрыт",
++"Yes":"Да",
++"No":"Нет",
++"Active":"Активна",
++"Complete":"Завершена",
++"any":"любое",
++"hide":"скрыто",
++"path":"путь",
++"any type":"любой тип",
++"mods:":"моды:",
++"(unnamed)":"(без имени)",
++"No display rules yet. Add one below.":"Правил отображения пока нет. Добавьте ниже.",
++"Hide":"Скрыть",
++"Auto-path":"Авто-путь",
++"New rule":"Новое правило",
++"Tiles":"Тайлы",
++"Mods":"Моды",
++"Click a target to add a rule for it (opens expanded to refine). Entities seed an entity rule; tiles seed a Tile rule; mods seed a Monster rule matching that affix.":"Кликните цель, чтобы создать для неё правило (откроется для настройки). Сущность создаёт правило сущности, тайл — правило тайла, мод — правило монстра на этот аффикс.",
++"Loading…":"Загрузка…",
++"No matches":"Нет совпадений",
++" — are you in game?":" — вы в игре?",
++"TILE":"ТАЙЛ",
++"MOD":"МОД",
++"Mod":"Мод",
++"monster affix":"аффикс монстра",
++"Nothing hidden.":"Ничего не скрыто.",
++"hidden":"скрыто",
++"Restore":"Восстановить",
++"(hidden)":"(скрыто)",
++"Invalid JSON file":"Некорректный JSON-файл",
++"No groups. Maps in a group draw in its colour when tracked.":"Групп нет. Карты из группы рисуются её цветом, когда отслеживаются.",
++"Delete":"Удалить",
++"New group":"Новая группа",
++"reading…":"чтение…",
++"request failed":"ошибка запроса",
++"atlas closed — open it in-game + Refresh":"атлас закрыт — откройте его в игре и нажмите «Обновить»",
++"No filters yet (open the Atlas + Refresh).":"Фильтров пока нет (откройте атлас и нажмите «Обновить»).",
++"Title":"Название",
++"Count":"Кол-во",
++"Category":"Категория",
++"No active rules — click a row or a Quick set.":"Активных правил нет — кликните строку или «Быстрый набор».",
++"Boss":"Босс",
++"Mechanic":"Механика",
++"Influence":"Влияние",
++"Citadel":"Цитадель",
++"Castle":"Замок",
++"Usable Outpost":"Доступный форпост",
++"Player Hideout":"Убежище игрока",
++"Atlas Hideout":"Убежище атласа",
++"Tower":"Башня",
++"Temple":"Храм",
++"Vaal":"Ваал",
++"Merchant":"Торговец",
++"visited":"посещено",
++"unlocked":"открыто",
++"fogged":"в тумане",
++"done":"готово",
++"runnable":"доступно",
++"Atlas Hideout map":"Карта убежища атласа",
++"Grid":"Сетка",
++"Maps to run":"Карт до цели",
++"State":"Статус",
++"none":"нет",
++"No hideouts on the live atlas (open it in-game + Refresh).":"На живом атласе нет убежищ (откройте его в игре и нажмите «Обновить»).",
++"No live nodes (open the Atlas in-game, then Refresh).":"Нет живых узлов (откройте атлас в игре и нажмите «Обновить»).",
++"Biome":"Биом",
++"Pos":"Поз",
++"Grass":"Трава",
++"Sand":"Песок",
++"Swamp":"Болото",
++"Forest":"Лес",
++"Snow":"Снег",
++"Stone":"Камень",
++"Volcanic":"Вулкан",
++"Coast":"Побережье",
++"Cave":"Пещера",
++"Water":"Вода",
++"Desert":"Пустыня",
++"Special":"Особый",
++"Click a node row to highlight it in-game":"Кликните строку узла, чтобы подсветить его в игре",
++"(drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect. Showing":"(управляет подсветкой атласа в оверлее — для проверки позиций / калибровки). Клик ещё раз снимает выбор. Показано",
++"of":"из",
++"nodes.":"узлов.",
++"yes":"да",
++"on":"вкл",
++"off":"выкл",
++"in game":"в игре",
++"town/menu":"город/меню",
++"collected":"собрано",
++"no priced rewards":"нет оценённых наград",
++"Act":"Акт",
++"lvl":"ур.",
++"Planner disabled":"Планировщик выключен",
++"No expedition in area":"В области нет экспедиции",
++"detonated":"взорвано",
++"Logbook":"Логбук",
++"searching":"поиск…",
++"stopped":"остановлен",
++"empty":"пусто",
++"Enable the Expedition planner first.":"Сначала включите планировщик Экспедиции.",
++"Waiting for an active Expedition encounter.":"Ожидание активной встречи Экспедиции.",
++"Waiting for terrain data.":"Ожидание данных о местности.",
++"Start the search before placing explosives.":"Начните поиск до установки взрывчатки.",
++"Waiting for the explosive counter, or enter an explosives override.":"Ожидание счётчика взрывчатки или задайте переопределение.",
++"No explosives remaining.":"Взрывчатка закончилась.",
++"A search is running.":"Поиск уже идёт.",
++"Waiting for the previous search to stop.":"Ожидание остановки предыдущего поиска.",
++"Unresolved remnant":"Неопознанный останок",
++"Physical Immune":"Иммунитет к физ. урону",
++"Fire Immune":"Иммунитет к огню",
++"Cold Immune":"Иммунитет к холоду",
++"Lightning Immune":"Иммунитет к молнии",
++"Chaos Immune":"Иммунитет к хаосу",
++"Crit Immune":"Иммунитет к критам",
++"Ailment Immune":"Иммунитет к состояниям",
++"Curse Immune":"Иммунитет к проклятиям",
++"No Leech":"Без вампиризма",
++"No Flask Charges":"Нет зарядов фляг",
++"20% Cull":"20% казнь",
++"Always Crit":"Всегда крит",
++"Hits Can't Be Evaded":"Удары нельзя избежать",
++"Ignore Armour":"Игнор брони",
++"Elem Penetration":"Проникновение стихий",
++"Elem Ailments":"Стихийные состояния",
++"Bleed on Hit":"Кровотечение при ударе",
++"Poison on Hit":"Отравление при ударе",
++"Monster Block":"Блок монстров",
++"Monster Regen":"Реген монстров",
++"Reduced Dmg Taken":"Меньше получаемого урона",
++"Increased Speed":"Повышенная скорость",
++"Petrify on Hit":"Окаменение при ударе",
++"Logbooks":"Логбуки",
++"Pack Size":"Размер пачки",
++"Artifacts":"Артефакты",
++"Item Quantity":"Количество предметов",
++"Item Rarity":"Редкость предметов",
++"Currency Drops":"Выпадение валюты",
++"Rare/Magic Chance":"Шанс редких/магических",
++"Unique Drops":"Выпадение уникальных",
++"Waystones / Maps":"Waystones / карты",
++"Experience":"Опыт",
++"Missing Life":"Недостающая жизнь",
++"Other Upsides":"Прочие бонусы",
++"Explosives":"Взрывчатка",
++"HUD count unavailable":"счётчик HUD недоступен",
++"Radius":"Радиус",
++"Range":"Дальность",
++"Remnants":"Останки",
++"Runic":"Рунические",
++"Caves":"Пещеры",
++"Avoid (Red X)":"Избегать (красный X)",
++"Enter a map or Logbook with an Expedition encounter to scan remnants and plan explosive placement.":"Войдите в карту или логбук со встречей Экспедиции, чтобы просканировать останки и спланировать взрывчатку.",
++"Best Score":"Лучший счёт",
++"Captured Monoliths":"Захвачено монолитов",
++"iters":"итер.",
++"WARNING:":"ВНИМАНИЕ:",
++"avoided remnant(s) hit":"задето избегаемых останков",
++"0 warnings hit":"0 предупреждений задето",
++"+Score":"+Счёт",
++"Running":"Итог",
++"+Rem":"+Ост.",
++"+Loot":"+Добыча",
++"Warn":"Предупр.",
++"High-Value Capture":"Захват ценного",
++"Safe":"Безопасно",
++"None":"Нет",
++"ON":"ВКЛ",
++"OFF":"ВЫКЛ",
++"items loaded":"предметов загружено",
++"you have v":"у вас v",
++"builtin":"встроено",
++"user":"пользователь",
++" — are you in game?":" — вы в игре?",
++};
++const RU_RULES=[
++[/^(\d+) nodes · (\d+) with content · (\d+) kind \/ (\d+) content \/ (\d+) map filters · (\d+) hideouts$/,"$1 узлов · $2 с контентом · $3 тип / $4 контент / $5 фильтров карт · $6 убежищ"],
++[/^(\d+) found · (\d+) player · (\d+) atlas map · (\d+) with reward$/,"$1 найдено · $2 игрок · $3 карта убежища · $4 с наградой"],
++[/^No hideouts match the filter \(of (\d+)\)\.$/,"Ни одно убежище не подходит под фильтр (из $1)."],
++[/^(.+) — (\d+) items loaded$/,"$1 — загружено предметов: $2"],
++[/^(\d+) ex Monolith$/,"$1 ex Монолит"],
++[/^Act (\d+) · lvl (\d+)$/,"Акт $1 · ур. $2"],
++[/^cache: (\d+) entries for '(.+)'$/,"кэш: $1 записей для «$2»"],
++[/^loaded (\d+) by name \+ (\d+) by art for '(.+)'$/,"загружено $1 по имени + $2 по арту для «$3»"],
++[/^fetch failed: (.*)$/,"ошибка загрузки: $1"],
++[/^cache load failed: (.*)$/,"ошибка чтения кэша: $1"],
++[/^Remove (.*)$/,"Убрать $1"],
++[/^No curated landmarks for this area \((.*)\)\. Add one below, or turn off “This area only”\.$/,"Нет подобранных ориентиров для этой области ($1). Добавьте ниже или отключите «Только эта область»."],
++[/^No curated landmarks for this area \((.*)\)\. Add one below\.$/,"Нет подобранных ориентиров для этой области ($1). Добавьте ниже."],
++[/^No curated landmarks\. Add one below, or turn off “This area only”\.$/,"Нет подобранных ориентиров. Добавьте ниже или отключите «Только эта область»."],
++[/^No curated landmarks\. Add one below\.$/,"Нет подобранных ориентиров. Добавьте ниже."],
++];
++function ruLookup(s){
++  if(Object.prototype.hasOwnProperty.call(RU_DICT,s)) return RU_DICT[s];
++  for(const [re,rep] of RU_RULES) if(re.test(s)) return s.replace(re,rep);
++  return null;
++}
++function T(s){
++  if(!RU_ON||typeof s!=="string"||!s) return s;
++  const m=s.match(/^(\s*)([\s\S]*?)(\s*)$/), core=m[2];
++  if(!core||!/[A-Za-z]/.test(core)) return s;
++  const t=ruLookup(core.replace(/\s+/g," "));
++  return t==null?s:m[1]+t+m[3];
++}
++function ruNode(n){
++  if(!RU_ON||!n) return;
++  if(n.nodeType===3){
++    const p=n.parentNode;
++    if(!p||p.nodeType!==1||/^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(p.nodeName)||p.closest("[data-no-ru]")) return;
++    const v=n.nodeValue; if(!v||!/[A-Za-z]/.test(v)) return;
++    const t=T(v); if(t!==v) n.nodeValue=t;
++    return;
++  }
++  if(n.nodeType!==1) return;
++  if(/^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(n.nodeName)||n.hasAttribute("data-no-ru")) return;
++  for(const a of RU_ATTRS) if(n.hasAttribute(a)){ const v=n.getAttribute(a), t=T(v); if(t!==v) n.setAttribute(a,t); }
++  for(const c of n.childNodes) ruNode(c);
++}
++let RU_OBS=null;
++function enableRu(){
++  RU_ON=true;
++  document.documentElement.lang="ru";
++  document.title=T(document.title);
++  const sub=document.getElementById("markSub"); if(sub) sub.hidden=false;
++  ruNode(document.body);
++  if(RU_OBS) return;
++  RU_OBS=new MutationObserver(ms=>{
++    for(const m of ms){
++      if(m.type==="childList") for(const n of m.addedNodes) ruNode(n);
++      else if(m.type==="characterData") ruNode(m.target);
++      else if(m.type==="attributes"&&m.target.nodeType===1){
++        const v=m.target.getAttribute(m.attributeName), t=T(v); if(t!==v) m.target.setAttribute(m.attributeName,t);
++      }
++    }
++  });
++  RU_OBS.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:RU_ATTRS});
++}
++</script>
++""";
++}
 diff --git a/src/POE2Radar.Overlay/Web/DisplayRules.cs b/src/POE2Radar.Overlay/Web/DisplayRules.cs
 index ad0a49f..4e17013 100644
 --- a/src/POE2Radar.Overlay/Web/DisplayRules.cs

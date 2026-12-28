@@ -91,3 +91,6 @@ attached to the GitHub Releases of this fork; the same patch is also committed a
 - If the reward reader cannot find the reward row on a future patch, the hideouts card still lists
   hideouts (kind `Player Hideout`) but with an empty reward; re-check `AtlasHideout` in
   `Poe2Offsets.cs`.
+- Ritual reward pricing also covers the **Nameless Rite** Favours window: the window signature now
+  matches `Favours` and `Tribute` (e.g. `0 Tribute`) in addition to `Rituals Remaining` /
+  `OFFER TRIBUTE TO THE KING`.

@@ -1441,7 +1441,7 @@ public sealed partial class Poe2Live
             if (ChildSpan(el, out var f, out var nn))
                 for (long k = 0; k < nn; k++) queue.Enqueue(Ptr(f + (nint)(k * 8)));
             var text = ReadStdWString(el + Poe2.UiElement.Text).Trim();
-            if (signatures.Count < 8 && IsRewardWindowSignature(text)) signatures.Add((el, IsWarRewardSignature(text)));
+            if (text.Length > 0 && signatures.Count < 8 && IsRewardWindowSignature(text)) signatures.Add((el, IsWarRewardSignature(text)));
         }
         if (signatures.Count == 0) return result;   // shop closed
 
@@ -1495,6 +1495,8 @@ public sealed partial class Poe2Live
     private static bool IsRewardWindowSignature(string text) =>
         text.Contains("Rituals Remaining", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("tribute to the king", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("Tribute", StringComparison.OrdinalIgnoreCase) ||          // Nameless Rite shop ("0 Tribute")
+        string.Equals(text, "Favours", StringComparison.OrdinalIgnoreCase) ||    // Nameless Rite window title
         IsWarRewardSignature(text);
 
     private static bool IsWarRewardSignature(string text) =>
